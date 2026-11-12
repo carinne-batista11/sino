@@ -415,6 +415,8 @@ def excluir_estornado(pagamento_id, conta_id):
         if cursor.execute(f"SELECT 1 FROM {db.TABELA_PAGAMENTOS} WHERE {condicao}",
                           (pagamento_id, conta_id)).fetchone() is None:
             raise RegistroEstornadoIndisponivelError()
+        if db._tabela_existe(cursor, db.TABELA_F1_PAGAMENTOS_DESCRICAO):  # F1 (v12): descrição antes do registro
+            cursor.execute(f"DELETE FROM {db.TABELA_F1_PAGAMENTOS_DESCRICAO} WHERE pagamento_id = ?", (pagamento_id,))
         cursor.execute(f"DELETE FROM {db.TABELA_PAGAMENTOS} WHERE {condicao}", (pagamento_id, conta_id))
         if cursor.rowcount != 1:
             raise RegistroEstornadoIndisponivelError()

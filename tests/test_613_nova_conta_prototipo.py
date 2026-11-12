@@ -604,19 +604,21 @@ class TestSuperconta(Base):
         self.assertTrue(self.selecionado(self.com_data("modo_superconta")))
         self.assertEqual(self.rotulos(), ["Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
                                           "Categoria", "Detalhamento da fatura", "Descrição (opcional)"])
+        # F1 sobre a 6.13.1: a faixa "Supercontas em desenvolvimento" saiu (a Superconta grava).
         textos = [c.value for c in self.controles(ft.Text)]
-        self.assertIn(main.TITULO_SUPERCONTA_EM_DESENVOLVIMENTO, textos)
-        self.assertIn(main.TEXTO_SUPERCONTA_EM_DESENVOLVIMENTO, textos)
+        self.assertNotIn(main.TITULO_SUPERCONTA_EM_DESENVOLVIMENTO, textos)
         self.assertEqual(self.campo("Nome da superconta").counter, main.texto_contador("", 30))
         self.assertEqual(self.campo("Descrição (opcional)").counter, main.texto_contador("", 250))
         self.assertTrue(self.campo("Detalhamento da fatura").read_only)
 
     def test_botoes_de_gravacao_cinza_e_desabilitados(self):
-        for data in ("salvar_e_adicionar_indisponivel", "salvar_superconta_indisponivel"):
+        """F1 sobre a 6.13.1: os dois botões da Superconta passam a gravar (ativos); a conta comum
+        continua com o próprio "Salvar conta", fora do modo Superconta."""
+        for data in ("salvar_e_adicionar_compra", "salvar_superconta"):
             botao = self.com_data(data)
-            self.assertTrue(botao.disabled)
-            self.assertIsNone(botao.on_click)
-            self.assertEqual(botao.style.bgcolor, CLARO["botao_desabilitado_fundo"])
+            self.assertFalse(botao.disabled)
+            self.assertIsNotNone(botao.on_click)
+            self.assertNotEqual(botao.style.bgcolor, CLARO["botao_desabilitado_fundo"])
         self.assertFalse(self.existe("salvar_nova_conta"))
 
     def test_nada_e_gravado_e_nao_ha_nova_categoria(self):
@@ -629,7 +631,8 @@ class TestSuperconta(Base):
                 "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
         finally:
             con.close()
-        self.assertFalse(any(t.startswith("f1_") for t in antes))
+        # F1 sobre a 6.13.1: as tabelas da F1 existem (v12), mas preencher e cancelar não grava nada.
+        self.assertTrue(any(t.startswith("f1_") for t in antes))
         self.clicar(next(b for b in self.controles(ft.Button) if b.content == "Cancelar"))
         con = db.conectar()
         try:
@@ -639,9 +642,11 @@ class TestSuperconta(Base):
         self.assertEqual(antes, depois)
 
     def test_sem_codigo_da_f1(self):
+        """F1 sobre a 6.13.1: substitui a garantia da 6.13 ("nenhum código da F1"). Agora a F1 está no
+        app, sem o mecanismo do protótipo que criava tabelas fora de migração."""
         fonte = open(main.__file__, encoding="utf-8").read()
-        for termo in ("import supercontas", "supercontas.", "f1_", "garantir_tabelas"):
-            self.assertNotIn(termo, fonte)
+        self.assertIn("import supercontas", fonte)
+        self.assertNotIn("garantir_tabelas", fonte)
 
     def test_voltar_a_conta_comum_preserva_o_formulario(self):
         self.clicar(self.com_data("modo_comum"))

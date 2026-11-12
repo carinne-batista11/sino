@@ -24,6 +24,16 @@ import pagamentos
 import supercontas
 
 
+def criar_lancamento_prototipo(superconta_id, nome, valor, tipo, primeira, **extra):
+    """Criação como os cenários do protótipo a montavam: "detalhar" sem confirmação podia deixar
+    compras acima do total. Pela F1-07 isso não acontece mais numa operação manual (o padrão exige
+    caber; ver test_f1_613_decisoes); os cenários que precisam desse estado -- o que só uma ocorrência
+    gerada depois produz agora -- o pedem explicitamente."""
+    if extra.get("modo", "detalhar") == "detalhar" and not extra.get("acrescentar_diferenca"):
+        extra.setdefault("exigir_que_caiba", False)
+    return supercontas.criar_lancamento(superconta_id, nome, valor, tipo, primeira, **extra)
+
+
 class TesteSupercontas(TesteComBancoTemporario):
     def setUp(self):
         super().setUp()
