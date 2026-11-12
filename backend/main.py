@@ -1799,6 +1799,289 @@ def main(page: ft.Page):
         atualizar_setas()
         return campo
 
+    # ------------------------------------------------------------------------------------------
+    # F1, Etapa 1A (12/11/2026): peças do formulário da Nova conta da 6.13, promovidas de
+    # `mostrar_tela_nova_conta` para serem as MESMAS em Adicionar/Detalhar compra da superconta
+    # (Observação 07). Mesmo visual e comportamento de antes na Nova conta; só os nomes de `data`
+    # podem variar por tela (os da Nova conta continuam os padrões).
+    def estilo_campo_criacao(icone=None):
+        """Estilo dos campos da Nova conta (borda, raio, texto 15 e ícone à esquerda)."""
+        estilo = dict(**estilo_campo_texto(), border_radius=RAIO_EDICAO, border_width=1,
+                      focused_border_width=2, text_size=15)
+        if icone is not None:
+            estilo["prefix_icon"] = ft.Icon(icone, size=20, color=cores.texto_secundario)
+        return estilo
+
+    def ligar_contador_interno(campo, chave, limite, data, ao_mudar=None):
+        """Contador dentro do campo, à direita, na linha do conteúdo (suffix_icon fica sempre visível
+        e o texto nunca passa por baixo dele). Limite, recusa, "Limite atingido" e som continuam os
+        de `LimiteDoCampo`; só o contador de baixo (que reservava uma linha) fica desligado.
+        `ao_mudar` (opcional) é chamado depois de cada edição aceita."""
+        contador = ft.Text(texto_contador(campo.value, limite), size=12, color=cores.texto_secundario, data=data)
+        # Largura fixa para o maior contador do limite ("250/250"): sem ela, o alinhamento faria o
+        # Container ocupar a largura toda e espremer o texto; com ela, o contador fica centrado na
+        # altura do campo, à direita, e o texto quebra antes dele.
+        largura = 8 * len(f"{limite}/{limite}") + 16
+        campo.suffix_icon = ft.Container(content=contador, width=largura, padding=ft.Padding(0, 0, 12, 0),
+                                         alignment=ft.Alignment.CENTER_RIGHT)
+
+        def ao_mudar_campo(e):
+            contador.value = texto_contador(campo.value, limite)
+            if ao_mudar is not None:
+                ao_mudar(e)
+
+        ligar_contador_de_limite(campo, chave, limite, ao_mudar=ao_mudar_campo, mostrar_contador=False)
+        return contador
+
+    def mostrar_informacao_curta(mensagem, data):
+        """Toque no "i" de um campo: o texto num aviso curto (padrão dos rótulos do comparativo)."""
+        page.show_dialog(ft.SnackBar(ft.Text(mensagem, color=cores.fundo_card), bgcolor=cores.texto_principal,
+                                     data=data))
+        page.update()
+
+    def texto_do_formulario(valor, tamanho=14, negrito=False, cor=None, **opcoes):
+        return ft.Text(valor, size=tamanho, weight=ft.FontWeight.BOLD if negrito else ft.FontWeight.NORMAL,
+                       color=cor or cores.texto_principal, **opcoes)
+
+    def faixa_do_formulario(icone, titulo, conteudo, data=None, aviso=False, exemplo=None):
+        """Faixa explicativa da Nova conta (ícone, título e texto; `exemplo` é uma linha a mais, menor)."""
+        fundo = cores.aviso_fundo if aviso else cores.grafico_total_fundo
+        cor_titulo = cores.aviso_texto if aviso else cores.texto_sucesso
+        cor_icone = cores.aviso_icone if aviso else cores.grafico_total_icone
+        linhas = [texto_do_formulario(titulo, 15, True, cor_titulo),
+                  texto_do_formulario(conteudo, 13, cor=cores.aviso_texto if aviso else cores.texto_principal)]
+        if exemplo:
+            linhas.append(texto_do_formulario(exemplo, 12, cor=cores.texto_secundario))
+        return ft.Container(
+            data=data, bgcolor=fundo, border_radius=12, padding=ft.Padding(16, 12, 16, 12),
+            content=ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                ft.Icon(icone, size=26, color=cor_icone),
+                ft.Column(expand=True, spacing=2, controls=linhas),
+            ]),
+        )
+
+    def desenhar_cartoes_de_tipo(cartoes, tipos, tipo_ativo, empilhado):
+        """Cartões Única | Parcelada | Recorrente mensal | Recorrente anual da Nova conta: quatro na
+        mesma linha a partir de md; abaixo disso, 2 x 2; em janela muito estreita, ícone acima do nome."""
+        for cartao, (valor, rotulo, icone) in zip(cartoes, tipos):
+            ativo = valor == tipo_ativo
+            cor = cores.chip_ativo_texto if ativo else cores.texto_principal
+            # 6.13.1 (RNF09): cor de texto explícita no próprio botão, como nos cartões Conta comum |
+            # Superconta; a mesma do nome e da marca (o conteúdo já tinha cor própria).
+            cartao.color = cor
+            cartao.height = 72 if empilhado else 56
+            cartao.style = ft.ButtonStyle(
+                bgcolor=cores.chip_ativo_fundo if ativo else cores.fundo_card,
+                side=None if ativo else ft.BorderSide(1, cores.borda_suave),
+                shape=ft.RoundedRectangleBorder(radius=12),
+                padding=ft.Padding(4, 4, 4, 4) if empilhado else ft.Padding(8, 4, 8, 4), elevation=0)
+            simbolo = ft.Icon(icone, size=22, color=cor if ativo else cores.acao_primaria)
+            nome = ft.Text(rotulo, size=14, weight=ft.FontWeight.BOLD, color=cor,
+                           text_align=ft.TextAlign.CENTER if empilhado else ft.TextAlign.START)
+            marca = (ft.Icon(ft.Icons.CHECK_CIRCLE, size=18, color=cor, semantics_label="Selecionado")
+                     if ativo else ft.Container(width=18, height=18))
+            if empilhado:
+                miolo = ft.Column(spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                  alignment=ft.MainAxisAlignment.CENTER, controls=[simbolo, nome])
+            else:
+                miolo = ft.Row(spacing=8, alignment=ft.MainAxisAlignment.CENTER,
+                               vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                               controls=[simbolo, ft.Container(content=nome, expand=False)])
+            cartao.content = ft.Stack(expand=True, controls=[
+                # Empilhado, a marca fica no canto acima do ícone; sem recuo
+                # lateral, "Recorrente" cabe inteiro em 320 px.
+                ft.Container(expand=True, alignment=ft.Alignment.CENTER,
+                             padding=ft.Padding(0, 0, 0, 0) if empilhado else ft.Padding(14, 0, 14, 0),
+                             content=miolo),
+                ft.Container(right=0, top=0, content=marca),
+            ])
+
+    # Tipo de valor (só Mensal e Anual): um campo com borda, rótulo na borda e a altura dos outros
+    # (caixa de 48 px), com Valor fixo | Valor variável dentro. Fixo é o padrão, como na 6.12.
+    # Cada opção é um botão (escolhe) e um "i" separado (só informa; não muda a escolha).
+    ALTURA_CAMPO_TIPO_DE_VALOR = 48
+
+    def campo_tipo_de_valor(periodo, forma, variavel, ao_escolher, prefixo="", data_informacao="informacao_nova_conta"):
+        """`ao_escolher(valor)` recebe "fixo" ou "variavel". `prefixo` nos `data` (vazio na Nova conta)."""
+        lado_a_lado = forma != "empilhada"
+
+        def opcao_de_valor(valor, rotulo):
+            ativo = (valor == "variavel") == variavel
+            mensagem = TEXTOS_TIPO_DE_VALOR[periodo][valor]
+            indicador = ft.Icon(ft.Icons.RADIO_BUTTON_CHECKED if ativo else ft.Icons.RADIO_BUTTON_UNCHECKED, size=18,
+                                color=cores.acao_primaria if ativo else cores.texto_secundario,
+                                semantics_label="Selecionado" if ativo else "Não selecionado")
+            escolher = ft.TextButton(
+                data=f"{prefixo}comportamento_{valor}", expand=True, height=34,
+                on_click=lambda e: ao_escolher(valor),
+                style=ft.ButtonStyle(color=cores.texto_principal, padding=ft.Padding(8, 0, 2, 0),
+                                     alignment=ft.Alignment.CENTER_LEFT, shape=ft.RoundedRectangleBorder(radius=8)),
+                content=ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                    indicador, ft.Text(rotulo, size=13, weight=ft.FontWeight.BOLD, color=cores.texto_principal,
+                                       no_wrap=True)]),
+            )
+            info = ft.IconButton(
+                icon=icone_com_nome(ft.Icons.INFO_OUTLINE, f"Sobre {rotulo.lower()}", cores.texto_secundario, 18),
+                icon_size=18, icon_color=cores.texto_secundario, data=f"{prefixo}info_comportamento_{valor}",
+                width=30, height=30, padding=0, tooltip=mensagem,
+                size_constraints=ft.BoxConstraints(min_width=30, min_height=30, max_width=30, max_height=30),
+                on_click=lambda e: mostrar_informacao_curta(mensagem, data_informacao),
+            )
+            return ft.Container(
+                expand=lado_a_lado, height=36, border_radius=8,
+                bgcolor=cores.grafico_total_fundo if ativo else cores.fundo_card,
+                border=ft.Border.all(1.5 if ativo else 1, cores.acao_primaria if ativo else cores.borda_suave),
+                padding=ft.Padding(0, 0, 2, 0), data=f"{prefixo}opcao_{valor}",
+                content=ft.Row(spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[escolher, info]),
+            )
+
+        opcoes = [opcao_de_valor("fixo", "Valor fixo"), opcao_de_valor("variavel", "Valor variável")]
+        miolo = (ft.Row(spacing=8, expand=True, controls=opcoes) if lado_a_lado else
+                 ft.Column(spacing=6, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                           controls=opcoes))
+        icone = [ft.Icon(ft.Icons.PRICE_CHANGE_OUTLINED, size=20, color=cores.texto_secundario)] \
+            if forma == "com_icone" else []
+        caixa = ft.Container(
+            height=ALTURA_CAMPO_TIPO_DE_VALOR if lado_a_lado else None, border=ft.Border.all(1, cores.borda_campo),
+            border_radius=RAIO_EDICAO,
+            padding=ft.Padding(12 if icone else 5, 5, 5, 5),
+            content=ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=icone + [miolo]),
+        )
+        # Rótulo na borda, como o rótulo flutuante dos campos (o fundo da página "corta" a linha).
+        rotulo = ft.Container(left=10, top=-8, padding=ft.Padding(4, 0, 4, 0), bgcolor=cores.fundo_pagina,
+                              content=ft.Text("Tipo de valor", size=12, color=cores.texto_secundario))
+        return ft.Stack(data=f"{prefixo}linha_comportamento_valor", clip_behavior=ft.ClipBehavior.NONE,
+                        controls=[caixa, rotulo])
+
+    def texto_do_termino_da_recorrencia(estado):
+        if estado["sem_termino"]:
+            return "Sem data de término"
+        return f"Até {MESES_PT[int(estado['mes']) - 1].lower()} de {estado['ano']}"
+
+    def mostrar_dialogo_termino_da_recorrencia(estado, ao_confirmar, focar_depois, foco_ao_fechar,
+                                               data="dialogo_termino", data_chave="sem_termino_recorrencia"):
+        """Término da recorrência (padrão de "Configurar recorrência" da 6.12): Mês e Ano num diálogo
+        central, que só leva o rascunho para `estado` no Confirmar (e então chama `ao_confirmar()`).
+        `focar_depois(controle)` é a corrotina de foco da tela; o foco volta a `foco_ao_fechar`."""
+        rascunho = dict(estado)
+        sem_termino = ft.Switch(value=rascunho["sem_termino"], active_color=cores.acao_primaria, data=data_chave)
+        ano_atual = date.today().year
+        campo_mes = ft.Dropdown(
+            label="Mês", color=cores.texto_principal, expand=True, value=rascunho["mes"],
+            options=[ft.dropdown.Option(key=str(i), text=MESES_PT[i - 1]) for i in range(1, 13)],
+            **estilo_lista(),
+        )
+        campo_ano = ft.Dropdown(
+            label="Ano", color=cores.texto_principal, expand=True, value=rascunho["ano"],
+            options=[ft.dropdown.Option(key=str(a), text=str(a)) for a in range(ano_atual, ano_atual + 11)],
+            **estilo_lista(),
+        )
+        # Em telas estreitas, Mês e Ano ficam um sobre o outro para não cortar o texto.
+        estreita = isinstance(page.width, (int, float)) and 0 < page.width < 600
+        if estreita:
+            campo_mes.expand = campo_ano.expand = False
+        # 6.13: Mês e Ano ficam sempre visíveis; com "Sem data de término" ativado, desabilitados.
+        linha_mes_ano = (ft.Column(spacing=12, controls=[campo_mes, campo_ano],
+                                   horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+                         if estreita else
+                         ft.Row(spacing=8, controls=[campo_mes, campo_ano]))
+
+        def habilitar_mes_ano():
+            inativos = bool(rascunho["sem_termino"])
+            campo_mes.disabled = campo_ano.disabled = inativos
+            # As cores dos campos são explícitas; a opacidade deixa claro que estão inativos.
+            linha_mes_ano.opacity = 0.45 if inativos else 1.0
+
+        habilitar_mes_ano()
+
+        def ao_mudar_sem_termino(ev):
+            rascunho["sem_termino"] = sem_termino.value
+            habilitar_mes_ano()
+            page.update()
+
+        def ao_mudar_mes(ev):
+            rascunho["mes"] = campo_mes.value
+
+        def ao_mudar_ano(ev):
+            rascunho["ano"] = campo_ano.value
+
+        sem_termino.on_change = ao_mudar_sem_termino
+        campo_mes.on_select = ao_mudar_mes
+        campo_ano.on_select = ao_mudar_ano
+
+        def fechar():
+            page.pop_dialog()
+            page.update()
+            page.run_task(focar_depois, foco_ao_fechar)
+
+        def confirmar(ev):
+            estado.update({k: rascunho[k] for k in ("sem_termino", "mes", "ano")})
+            ao_confirmar()
+            fechar()
+
+        page.show_dialog(ft.AlertDialog(
+            modal=True, bgcolor=cores.fundo_dialogo, data=data,
+            title=ft.Text("Término da recorrência", color=cores.texto_principal),
+            content=ft.Column(tight=True, spacing=12, width=420, controls=[
+                ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                    ft.Text("Sem data de término", size=13, color=cores.texto_principal), sem_termino]),
+                linha_mes_ano,
+                ft.Text(value="", color=cores.texto_erro, size=12),
+            ]),
+            actions=[
+                ft.TextButton(content="Cancelar", on_click=lambda ev: fechar(),
+                              style=ft.ButtonStyle(color=cores.acao_primaria)),
+                ft.Button(content="Confirmar", bgcolor=cores.acao_primaria, color=cores.texto_sobre_acao,
+                          on_click=confirmar),
+            ],
+        ))
+        page.run_task(focar_depois, sem_termino)
+
+    def campo_valor_estimado_das_parcelas(data, data_info, data_informacao="informacao_nova_conta"):
+        """Valor por parcela (estimado): campo informativo, do tamanho dos outros, com o mesmo cálculo
+        do banco (D3: a diferença de centavos fica na 1ª parcela). O "i" mostra a distribuição, que
+        fica em `frase["valor"]`. Devolve (campo, frase)."""
+        frase = {"valor": TEXTO_SEM_ESTIMATIVA_PARCELAS}
+        info = ft.IconButton(
+            icon=icone_com_nome(ft.Icons.INFO_OUTLINE, "Como as parcelas serão registradas", cores.acao_primaria, 20),
+            icon_color=cores.acao_primaria, data=data_info,
+            on_click=lambda e: mostrar_informacao_curta(frase["valor"], data_informacao),
+        )
+        estilo_estimado = estilo_campo_criacao()
+        estilo_estimado.pop("text_size")
+        campo = ft.TextField(
+            label="Valor por parcela (estimado)", value="—", read_only=True, can_request_focus=False,
+            multiline=True, min_lines=1, max_lines=2, data=data,
+            filled=True, fill_color=cores.grafico_total_fundo, suffix_icon=info,
+            prefix_icon=ft.Icon(ft.Icons.CALCULATE_OUTLINED, size=20, color=cores.grafico_total_icone),
+            # 6.13.1 (RNF09): cor explícita no próprio campo, a mesma do text_style (sem mudança visual).
+            color=cores.texto_sucesso,
+            text_style=ft.TextStyle(size=16, weight=ft.FontWeight.BOLD, color=cores.texto_sucesso),
+            **estilo_estimado,
+        )
+        return campo, frase
+
+    def estilo_botao_rodape(fundo, texto_cor, borda=None):
+        """Botões do rodapé da Nova conta (altura 44, texto 14 em negrito)."""
+        return ft.ButtonStyle(bgcolor=fundo, color=texto_cor, side=borda,
+                              shape=ft.RoundedRectangleBorder(radius=RAIO_EDICAO), padding=ft.Padding(8, 0, 8, 0),
+                              text_style=ft.TextStyle(size=14, weight=ft.FontWeight.BOLD))
+
+    def cabecalho_do_formulario(titulo, ao_voltar, data, data_voltar):
+        """Cabeçalho da Nova conta: em janela estreita, Voltar numa linha própria (sem quebrar a
+        palavra) e o título centralizado embaixo; a partir de sm, os dois na mesma linha."""
+        return ft.ResponsiveRow(spacing=0, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                data=data, controls=[
+            ft.Container(col={"xs": 12, "sm": 3}, alignment=ft.Alignment.CENTER_LEFT, content=ft.TextButton(
+                content="Voltar", icon=ft.Icons.ARROW_BACK, data=data_voltar, on_click=lambda e: ao_voltar(),
+                style=ft.ButtonStyle(color=cores.acao_primaria, bgcolor=cores.grafico_total_fundo,
+                                     shape=ft.RoundedRectangleBorder(radius=10), padding=ft.Padding(10, 4, 14, 4),
+                                     text_style=ft.TextStyle(size=15, weight=ft.FontWeight.BOLD)))),
+            ft.Container(col={"xs": 12, "sm": 6}, alignment=ft.Alignment.CENTER, content=ft.Text(
+                titulo, size=20, weight=ft.FontWeight.BOLD, color=cores.texto_principal)),
+            ft.Container(col={"xs": 0, "sm": 3}),
+        ])
+
     page.theme = tema_flet("claro")
     page.dark_theme = tema_flet("escuro")
     page.locale_configuration = configuracao_de_idioma()
@@ -10750,6 +11033,14 @@ def main(page: ft.Page):
                                          for a in range(min(ano_atual, int(ano)) - 2, max(ano_atual, int(ano)) + 11)],
                                 **estilo_lista())
 
+        # Etapa 1A: em janela estreita, Mês e Ano um sobre o outro (como no diálogo de término da 6.13).
+        estreita = isinstance(page.width, (int, float)) and 0 < page.width < 600
+        if estreita:
+            campo_mes.expand = campo_ano.expand = False
+        linha_mes_ano = (ft.Column(spacing=12, controls=[campo_mes, campo_ano],
+                                   horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+                         if estreita else ft.Row(spacing=8, controls=[campo_mes, campo_ano]))
+
         def confirmar(e):
             atual["valor"] = f"{int(campo_ano.value):04d}-{int(campo_mes.value):02d}"
             page.pop_dialog()
@@ -10762,21 +11053,29 @@ def main(page: ft.Page):
             content=ft.Column(tight=True, spacing=12, width=420, controls=[
                 ft.Text("Escolha a fatura (mês de competência) em que a compra entra. A data da compra não decide "
                         "a fatura: consulte o banco ou o aplicativo do cartão se precisar.", color=cores.texto_principal),
-                ft.Row(spacing=8, controls=[campo_mes, campo_ano])]),
+                linha_mes_ano]),
             actions=[ft.TextButton(content="Cancelar", on_click=lambda e: page.pop_dialog(),
                                    style=ft.ButtonStyle(color=cores.acao_primaria)),
                      ft.Button(content="Confirmar", bgcolor=cores.acao_primaria, color=cores.texto_sobre_acao,
                                on_click=confirmar)],
         ))
 
-    def f1_campo_data_da_compra(valor_inicial, ao_mudar, lapis=False):
-        """Data da compra (opcional): calendário dentro do campo e botão para limpar."""
+    def f1_campo_data_da_compra(valor_inicial, ao_mudar, lapis=False, padrao_613=False):
+        """Data da compra (opcional): calendário dentro do campo e botão para limpar.
+        `padrao_613` (Etapa 1A, Adicionar/Detalhar compra): o campo de data da Nova conta -- ícone à
+        esquerda, calendário à direita, "(opcional)" no rótulo e sem texto de ajuda embaixo (a regra
+        "a data não decide a fatura" fica no campo da fatura); o botão de limpar só aparece com data."""
         data = {"valor": date.fromisoformat(valor_inicial) if valor_inicial else None}
+
+        def mostrar_limpar():
+            if padrao_613:
+                botao_limpar.visible = data["valor"] is not None
 
         def ao_escolher(e):
             if e.control.value:
                 data["valor"] = e.control.value.date()
                 campo.value = data["valor"].strftime("%d/%m/%Y")
+                mostrar_limpar()
                 ao_mudar()
 
         seletor = criar_seletor_data(first_date=date(2000, 1, 1), last_date=date(2100, 12, 31), on_change=ao_escolher)
@@ -10789,16 +11088,33 @@ def main(page: ft.Page):
         def limpar(e):
             data["valor"] = None
             campo.value = ""
+            mostrar_limpar()
             ao_mudar()
 
+        botao_limpar = ft.IconButton(icon=icone_com_nome(ft.Icons.CLOSE, "Limpar data da compra",
+                                                         cores.texto_secundario, 20),
+                                     icon_size=20, icon_color=cores.texto_secundario, on_click=limpar,
+                                     data="f1_limpar_data_da_compra")
+        if padrao_613:
+            campo = ft.TextField(
+                label="Data da compra (opcional)", hint_text="dd/mm/aaaa", read_only=True, can_request_focus=False,
+                value=data["valor"].strftime("%d/%m/%Y") if data["valor"] else "", color=cores.texto_principal,
+                on_click=abrir, data="f1_data_da_compra",
+                suffix_icon=ft.Row(tight=True, spacing=0, controls=[
+                    botao_limpar,
+                    ft.IconButton(icon=icone_com_nome(ft.Icons.CALENDAR_MONTH, "Escolher data da compra",
+                                                      cores.acao_primaria),
+                                  icon_color=cores.acao_primaria, data="f1_escolher_data_da_compra", on_click=abrir)]),
+                **estilo_campo_criacao(ft.Icons.EVENT_OUTLINED))
+            mostrar_limpar()
+            return campo, data
         campo = ft.TextField(
             label="Data da compra", hint_text="dd/mm/aaaa", read_only=True, can_request_focus=False,
             helper="Opcional e só informativa: não decide a fatura.", helper_max_lines=2,
             value=data["valor"].strftime("%d/%m/%Y") if data["valor"] else "", color=cores.texto_principal,
             on_click=abrir, data="f1_data_da_compra",
             suffix_icon=ft.Row(tight=True, spacing=0, controls=[
-                ft.IconButton(icon=icone_com_nome(ft.Icons.CLOSE, "Limpar data da compra", cores.texto_secundario, 20),
-                              icon_size=20, icon_color=cores.texto_secundario, on_click=limpar),
+                botao_limpar,
                 ft.IconButton(icon=icone_com_nome(ft.Icons.EDIT_OUTLINED if lapis else ft.Icons.CALENDAR_MONTH,
                                                   "Escolher data da compra",
                                                   cores.texto_secundario if lapis else cores.acao_primaria, 20),
@@ -10837,52 +11153,86 @@ def main(page: ft.Page):
                        ("anual", "Recorrente anual", ft.Icons.CALENDAR_MONTH_OUTLINED))
 
     def f1_cabecalho_613(titulo, ao_voltar, data):
-        """Cabeçalho da Nova conta da 6.13: "Voltar" à esquerda e o título centralizado."""
-        return ft.ResponsiveRow(spacing=0, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                data=data, controls=[
-            ft.Container(col={"xs": 12, "sm": 3}, alignment=ft.Alignment.CENTER_LEFT, content=ft.TextButton(
-                content="Voltar", icon=ft.Icons.ARROW_BACK, data=f"{data}_voltar", on_click=lambda e: ao_voltar(),
-                style=ft.ButtonStyle(color=cores.acao_primaria, bgcolor=cores.grafico_total_fundo,
-                                     shape=ft.RoundedRectangleBorder(radius=10), padding=ft.Padding(10, 4, 14, 4),
-                                     text_style=ft.TextStyle(size=15, weight=ft.FontWeight.BOLD)))),
-            ft.Container(col={"xs": 12, "sm": 6}, alignment=ft.Alignment.CENTER, content=ft.Text(
-                titulo, size=20, weight=ft.FontWeight.BOLD, color=cores.texto_principal)),
-            ft.Container(col={"xs": 0, "sm": 3}),
-        ])
+        """Cabeçalho da Nova conta da 6.13: "Voltar" à esquerda e o título centralizado (a mesma peça)."""
+        return cabecalho_do_formulario(titulo, ao_voltar, data, f"{data}_voltar")
 
     def mostrar_registrar_compra(superconta_id, competencia, mes_inicio=None, modo="adicionar"):
         """Adicionar compra / Detalhar compra (descendente). Regras e fluxos do protótipo F1: o caminho
         de origem decide o `modo` -- "adicionar" (despesa nova, soma ao total) ou "detalhar" (usa as
-        compras não detalhadas; o total não muda) --, o tipo é escolhido antes da fatura, a prévia
-        mostra o efeito em cada fatura e a gravação passa por `f1_salvar_compra_nova`.
-        Etapa 1 sobre a 6.13.1 (exceção autorizada): estrutura e visual da Nova conta da 6.13 --
-        cabeçalho "Voltar", cartões de tipo no formulário, campos em duas colunas, quantidade de
-        parcelas digitável com setas e valor por parcela estimado, Tipo de valor (Fixo | Variável,
-        F1-03) e término num diálogo próprio."""
+        compras não detalhadas; o total não muda) --, a prévia mostra o efeito em cada fatura e a
+        gravação passa por `f1_salvar_compra_nova`.
+
+        Etapa 1A (12/11/2026, Observação 07): o formulário é o da Nova conta da 6.13, com as MESMAS
+        peças (`estilo_campo_criacao`, `ligar_contador_interno`, `desenhar_cartoes_de_tipo`,
+        `campo_tipo_de_valor`, `mostrar_dialogo_termino_da_recorrencia`,
+        `campo_valor_estimado_das_parcelas`, `cabecalho_do_formulario`, `estilo_botao_rodape`) e a
+        mesma organização em duas colunas: Data da compra no lugar da Data de vencimento; a fatura
+        (que é o que decide a cobrança) num campo próprio, na linha inteira. Única vem escolhida
+        (Observação 05). A grade só é remontada quando o tipo ou a forma da tela mudam; digitar só
+        atualiza valores, rótulos e prévia -- o campo em edição não é recriado e não perde o foco
+        (Observação 04)."""
+        page.controls.clear()
         page.overlay.clear()
         page.padding = 0
         mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
         sc = supercontas.obter_superconta(superconta_id)
-        meia = {"xs": 12, "sm": 6}
+        meia = {"xs": 12, "sm": 6}  # lado a lado a partir de 576 px, como na conta comum da Nova conta
+
+        def tela_aberta():
+            return bool(page.controls) and getattr(page.controls[-1], "data", None) == "f1_registrar_compra"
 
         def voltar():
             mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
 
+        async def focar_depois(controle):
+            await asyncio.sleep(0.05)
+            if not tela_aberta():
+                return
+            try:
+                await controle.focus()
+            except Exception:  # noqa: BLE001 -- foco é só conveniência do teclado
+                pass
+
+        hoje = date.today()
+        # Observação 05: Única escolhida na abertura. Recorrência: Fixo e "Sem data de término" (6.13).
+        tipo = {"tipo": "unica", "parcelas": 2, "sem_termino": True, "mes": str(hoje.month), "ano": str(hoje.year),
+                "variavel": False, "quantidade": "2"}
+        primeira = {"valor": competencia}
+
+        # ---- Nome | Categoria, Valor, Data da compra, Descrição (peças da Nova conta)
         campo_nome = ft.TextField(label="Nome da compra", hint_text="Ex: Mercado, Farmácia...",
-                                  color=cores.texto_principal, counter=texto_contador("", limites.LIMITE_NOME_CONTA),
-                                  data="f1_nome_compra", **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
+                                  color=cores.texto_principal, data="f1_nome_compra",
+                                  **estilo_campo_criacao(ft.Icons.DESCRIPTION_OUTLINED))
         campo_valor = ft.TextField(label="Valor da compra", hint_text="0,00", keyboard_type=ft.KeyboardType.NUMBER,
                                    color=cores.texto_principal, prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario),
-                                   data="f1_valor_compra", **f1_estilo(ft.Icons.PAYMENTS_OUTLINED))
+                                   data="f1_valor_compra", **estilo_campo_criacao(ft.Icons.PAYMENTS_OUTLINED))
         campo_descricao = ft.TextField(label="Descrição (opcional)", hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres",
                                        multiline=True, min_lines=2, max_lines=8, color=cores.texto_principal,
-                                       counter=texto_contador("", limites.LIMITE_DESCRICAO), **f1_estilo(ft.Icons.NOTES))
-        campo_data, data_compra = f1_campo_data_da_compra(None, lambda: page.update())
+                                       data="f1_descricao_compra", **estilo_campo_criacao(ft.Icons.NOTES))
+        # Observação 03: contadores dentro dos campos (0/30 e 0/250), como na Nova conta.
+        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_compra")
+        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO, "f1_contador_descricao_compra")
+        campo_data, data_compra = f1_campo_data_da_compra(None, lambda: page.update(), padrao_613=True)
+
+        # Categoria: o seletor e o "+ Nova categoria" da Nova conta (Observação 02), com a nota da
+        # herança da categoria da superconta numa linha própria (não desalinha a linha dos campos).
         campo_categoria = ft.Dropdown(
             label="Categoria", value="", options=montar_opcoes_categoria(), color=cores.texto_principal, expand=True,
             border_radius=RAIO_EDICAO, border_width=1, focused_border_width=2, text_size=15,
-            leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario), **estilo_lista())
-        nota_categoria, atualizar_nota_categoria = f1_nota_de_categoria(sc, campo_categoria)
+            leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
+            data="f1_categoria_compra", **estilo_lista())
+        nota_categoria, atualizar_nota = f1_nota_de_categoria(sc, campo_categoria)
+        # Uma célula fixa da grade: escondida (sem deixar espaço) quando a compra tem categoria própria.
+        linha_nota_categoria = ft.Container(col=12, data="f1_linha_nota_categoria", content=ft.Row(
+            spacing=8, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+                ft.Icon(ft.Icons.INFO_OUTLINE, size=16, color=cores.texto_secundario),
+                ft.Container(expand=True, content=nota_categoria)]))
+
+        def atualizar_nota_categoria():
+            atualizar_nota()
+            linha_nota_categoria.visible = nota_categoria.visible
+
+        atualizar_nota_categoria()
         ultima_categoria = {"valor": ""}
 
         def ao_mudar_categoria(e):
@@ -10903,80 +11253,52 @@ def main(page: ft.Page):
             abrir_criacao_categoria(ao_criar)
 
         campo_categoria.on_select = ao_mudar_categoria
-        hoje = date.today()
-        # Sem tipo escolhido (None), a fatura ainda não aparece (pedido de 03/11).
-        tipo = {"tipo": None, "parcelas": 2, "sem_termino": True, "mes": str(hoje.month), "ano": str(hoje.year),
-                "variavel": False, "quantidade": "2"}
-        primeira = {"valor": competencia}
 
-        # ---- tipo da compra: cartões, como na Nova conta da 6.13
+        # ---- tipo da compra: os cartões da Nova conta
         cartoes_tipo = [ft.Button(col={"xs": 6, "md": 3}, data=f"f1_tipo_compra_{valor}",
                                   on_click=lambda e, v=valor: escolher_tipo(v)) for valor, _, _ in F1_TIPOS_COMPRA]
         bloco_tipos = ft.Column(spacing=8, data="f1_tipo_compra", controls=[
-            ft.Text("Tipo da compra", size=17, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
+            texto_do_formulario("Tipo da compra", 17, True),
             ft.ResponsiveRow(spacing=10, run_spacing=10, controls=cartoes_tipo),
         ])
-        faixa_tipo = ft.Container(data="f1_explicacao_tipo", visible=False)
+        faixa_tipo = ft.Container(data="f1_explicacao_tipo")
 
         def escolher_tipo(valor):
             tipo["tipo"] = valor
             erro.value = ""
-            atualizar()
+            montar()
+            page.update()
 
-        # ---- primeira fatura (fatura de destino na única)
+        # ---- fatura em que a compra entra (a data da compra é só informativa)
         botao_primeira = ft.IconButton(icon=icone_com_nome(ft.Icons.ARROW_DROP_DOWN, "Escolher a fatura",
                                                            cores.texto_secundario, 24),
                                        icon_color=cores.texto_secundario, data="f1_escolher_primeira_fatura")
         campo_primeira = ft.TextField(label="Primeira fatura", read_only=True, can_request_focus=False,
                                       color=cores.texto_principal, data="f1_primeira_fatura", suffix_icon=botao_primeira,
-                                      **f1_estilo(ft.Icons.EVENT_OUTLINED))
-        orientacao_primeira = ft.Container(
-            data="f1_orientacao_primeira", border=ft.Border.all(1, cores.borda_suave), border_radius=RAIO_EDICAO,
-            padding=ft.Padding(14, 12, 14, 12), content=ft.Row(spacing=12, controls=[
-                ft.Icon(ft.Icons.EVENT_OUTLINED, size=20, color=cores.texto_secundario),
-                ft.Text("Escolha primeiro o tipo da compra; depois, a fatura em que ela entra.", size=13,
-                        expand=True, color=cores.texto_secundario)]))
+                                      helper="É a fatura que decide a cobrança. A data da compra é só informativa.",
+                                      helper_max_lines=2, **estilo_campo_criacao(ft.Icons.CREDIT_CARD))
 
         async def focar_primeira():
-            await asyncio.sleep(0.05)
-            try:
-                await botao_primeira.focus()
-            except Exception:  # noqa: BLE001 -- foco é só conveniência do teclado
-                pass
+            await focar_depois(botao_primeira)
 
-        # ---- parcelada: quantidade digitável (controle oficial) e valor por parcela estimado
+        def abrir_primeira(e=None):
+            f1_dialogo_primeira_fatura(primeira, lambda: (recalcular(), page.update()), focar_primeira,
+                                       titulo=F1_ROTULO_PRIMEIRA.get(tipo["tipo"], "Primeira fatura"))
+
+        campo_primeira.on_click = botao_primeira.on_click = abrir_primeira
+
+        # ---- parcelada: quantidade (controle oficial) e valor por parcela estimado (peça da Nova conta)
         campo_parcelas = controle_quantidade_de_parcelas(
-            tipo, "quantidade", lambda e: atualizar(), "f1_numero_de_parcelas", **f1_estilo(ft.Icons.LAYERS_OUTLINED))
-        campo_valor_parcela = ft.TextField(
-            label="Valor por parcela (estimado)", value="—", read_only=True, can_request_focus=False,
-            multiline=True, min_lines=1, max_lines=2, data="f1_valor_por_parcela", filled=True,
-            fill_color=cores.grafico_total_fundo, color=cores.texto_sucesso,
-            prefix_icon=ft.Icon(ft.Icons.CALCULATE_OUTLINED, size=20, color=cores.grafico_total_icone),
-            text_style=ft.TextStyle(size=16, weight=ft.FontWeight.BOLD, color=cores.texto_sucesso),
-            border_color=cores.borda_campo, label_style=ft.TextStyle(color=cores.texto_secundario),
-            border_radius=RAIO_EDICAO)
+            tipo, "quantidade", lambda e: ao_digitar(e), "f1_numero_de_parcelas",
+            **estilo_campo_criacao(ft.Icons.LAYERS_OUTLINED))
+        campo_valor_parcela, frase_parcelas = campo_valor_estimado_das_parcelas(
+            "f1_valor_por_parcela", "f1_info_parcelas", "f1_informacao_compra")
 
-        # ---- recorrentes: Tipo de valor (Fixo | Variável) e término num diálogo
-        def opcao_de_valor(valor, rotulo):
-            ativo = tipo["variavel"] == (valor == "variavel")
-            return ft.TextButton(
-                data=f"f1_valor_{valor}", expand=True, on_click=lambda e: escolher_valor(valor),
-                style=ft.ButtonStyle(color=cores.texto_principal, padding=ft.Padding(8, 0, 8, 0),
-                                     bgcolor=cores.grafico_total_fundo if ativo else cores.fundo_card,
-                                     side=ft.BorderSide(1.5 if ativo else 1,
-                                                        cores.acao_primaria if ativo else cores.borda_suave),
-                                     shape=ft.RoundedRectangleBorder(radius=8)),
-                content=ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                    ft.Icon(ft.Icons.RADIO_BUTTON_CHECKED if ativo else ft.Icons.RADIO_BUTTON_UNCHECKED, size=18,
-                            color=cores.acao_primaria if ativo else cores.texto_secundario,
-                            semantics_label="Selecionado" if ativo else "Não selecionado"),
-                    ft.Text(rotulo, size=13, weight=ft.FontWeight.BOLD, color=cores.texto_principal)]))
-
-        linha_tipo_de_valor = ft.Column(spacing=4, data="f1_tipo_de_valor")
-
+        # ---- recorrentes: Tipo de valor (Fixo | Variável) e término no diálogo da Nova conta
         def escolher_valor(valor):
             tipo["variavel"] = valor == "variavel"
-            atualizar()
+            montar()
+            page.update()
 
         botao_termino = ft.IconButton(
             icon=icone_com_nome(ft.Icons.ARROW_DROP_DOWN, "Escolher término da recorrência", cores.texto_secundario, 24),
@@ -10984,68 +11306,24 @@ def main(page: ft.Page):
         campo_termino = ft.TextField(
             label="Término da recorrência", read_only=True, can_request_focus=False, multiline=True, min_lines=1,
             max_lines=3, color=cores.texto_principal, data="f1_termino_compra", suffix_icon=botao_termino,
-            **f1_estilo(ft.Icons.EVENT_REPEAT))
-
-        def texto_do_termino():
-            if tipo["sem_termino"]:
-                return "Sem data de término"
-            return f"Até {MESES_PT[int(tipo['mes']) - 1].lower()} de {tipo['ano']}"
+            **estilo_campo_criacao(ft.Icons.EVENT_REPEAT))
 
         def mostrar_dialogo_termino(e=None):
-            rascunho = dict(tipo)
-            chave = ft.Switch(value=rascunho["sem_termino"], active_color=cores.acao_primaria,
-                              data="f1_sem_termino_compra")
-            ano_atual = date.today().year
-            campo_mes = ft.Dropdown(label="Mês", color=cores.texto_principal, expand=True, value=rascunho["mes"],
-                                    options=[ft.dropdown.Option(key=str(i), text=MESES_PT[i - 1]) for i in range(1, 13)],
-                                    **estilo_lista())
-            campo_ano = ft.Dropdown(label="Ano", color=cores.texto_principal, expand=True, value=rascunho["ano"],
-                                    options=[ft.dropdown.Option(key=str(a), text=str(a))
-                                             for a in range(ano_atual, ano_atual + 11)], **estilo_lista())
-            linha_mes_ano = ft.Row(spacing=8, controls=[campo_mes, campo_ano])
-
-            def habilitar():
-                campo_mes.disabled = campo_ano.disabled = bool(rascunho["sem_termino"])
-                linha_mes_ano.opacity = 0.45 if rascunho["sem_termino"] else 1.0
-
-            def ao_mudar_chave(ev):
-                rascunho["sem_termino"] = chave.value
-                habilitar()
-                page.update()
-
-            def ao_mudar_mes(ev):
-                rascunho["mes"] = campo_mes.value
-
-            def ao_mudar_ano(ev):
-                rascunho["ano"] = campo_ano.value
-
-            chave.on_change, campo_mes.on_select, campo_ano.on_select = ao_mudar_chave, ao_mudar_mes, ao_mudar_ano
-            habilitar()
-
-            def fechar(confirmar):
-                if confirmar:
-                    tipo.update({k: rascunho[k] for k in ("sem_termino", "mes", "ano")})
-                page.pop_dialog()
-                atualizar()
-
-            page.show_dialog(ft.AlertDialog(
-                modal=True, bgcolor=cores.fundo_dialogo, data="f1_dialogo_termino_compra",
-                title=ft.Text("Término da recorrência", color=cores.texto_principal),
-                content=ft.Column(tight=True, spacing=12, width=420, controls=[
-                    ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                        ft.Text("Sem data de término", size=13, color=cores.texto_principal), chave]),
-                    linha_mes_ano]),
-                actions=[
-                    ft.TextButton(content="Cancelar", on_click=lambda ev: fechar(False),
-                                  style=ft.ButtonStyle(color=cores.acao_primaria)),
-                    ft.Button(content="Confirmar", bgcolor=cores.acao_primaria, color=cores.texto_sobre_acao,
-                              on_click=lambda ev: fechar(True)),
-                ]))
+            mostrar_dialogo_termino_da_recorrencia(tipo, recalcular, focar_depois, botao_termino,
+                                                   data="f1_dialogo_termino_compra", data_chave="f1_sem_termino_compra")
 
         campo_termino.on_click = botao_termino.on_click = mostrar_dialogo_termino
-        faixa = ft.Container()
-        previa = ft.Container(visible=False, data="f1_previa_parcelas")
-        efeito = ft.Text("", size=13, color=cores.texto_principal, data="f1_efeito_na_fatura")
+
+        # ---- contexto, efeito e prévia (só leitura)
+        contexto = ft.Container()
+        efeito_texto = texto_do_formulario("", 13)
+        efeito = ft.Container(col=12, data="f1_efeito_na_fatura", bgcolor=cores.grafico_total_fundo, border_radius=12,
+                              padding=ft.Padding(16, 12, 16, 12), content=ft.Row(
+            spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                ft.Icon(ft.Icons.RECEIPT_LONG_OUTLINED, size=26, color=cores.grafico_total_icone),
+                ft.Column(expand=True, spacing=2, controls=[
+                    texto_do_formulario("Efeito na fatura", 15, True, cores.texto_sucesso), efeito_texto])]))
+        previa = ft.Container(col=12, visible=False, data="f1_previa_parcelas")
         erro = ft.Text("", color=cores.texto_erro, size=12)
         grade = ft.ResponsiveRow(data="f1_grade_registrar_compra", spacing=12, run_spacing=12,
                                  vertical_alignment=ft.CrossAxisAlignment.START)
@@ -11072,69 +11350,26 @@ def main(page: ft.Page):
             except supercontas.SupercontaError:
                 return None
 
-        def celula(controle, col=12):
-            return ft.Container(col=col, content=controle)
-
-        def atualizar(e=None):
+        def recalcular():
+            """Valores, rótulos, contexto, efeito e prévia. Não troca nenhum controle da grade (o campo em
+            edição continua o mesmo, com o foco e o cursor onde estavam)."""
             t = tipo["tipo"]
-            empilhado = tipos_da_conta_empilhados(page.width)
-            for cartao, (valor, rotulo, icone) in zip(cartoes_tipo, F1_TIPOS_COMPRA):
-                ativo = valor == t
-                cor = cores.chip_ativo_texto if ativo else cores.texto_principal
-                cartao.color = cor
-                cartao.height = 72 if empilhado else 56
-                cartao.style = ft.ButtonStyle(
-                    bgcolor=cores.chip_ativo_fundo if ativo else cores.fundo_card,
-                    side=None if ativo else ft.BorderSide(1, cores.borda_suave),
-                    shape=ft.RoundedRectangleBorder(radius=12),
-                    padding=ft.Padding(4, 4, 4, 4) if empilhado else ft.Padding(8, 4, 8, 4), elevation=0)
-                simbolo = ft.Icon(icone, size=22, color=cor if ativo else cores.acao_primaria)
-                nome = ft.Text(rotulo, size=14, weight=ft.FontWeight.BOLD, color=cor,
-                               text_align=ft.TextAlign.CENTER if empilhado else ft.TextAlign.START)
-                marca = (ft.Icon(ft.Icons.CHECK_CIRCLE, size=18, color=cor, semantics_label="Selecionado")
-                         if ativo else ft.Container(width=18, height=18))
-                miolo = (ft.Column(spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                                   alignment=ft.MainAxisAlignment.CENTER, controls=[simbolo, nome]) if empilhado else
-                         ft.Row(spacing=8, alignment=ft.MainAxisAlignment.CENTER,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[simbolo, ft.Container(content=nome, expand=False)]))
-                cartao.content = ft.Stack(expand=True, controls=[
-                    ft.Container(expand=True, alignment=ft.Alignment.CENTER,
-                                 padding=ft.Padding(0, 0, 0, 0) if empilhado else ft.Padding(14, 0, 14, 0),
-                                 content=miolo),
-                    ft.Container(right=0, top=0, content=marca)])
-            faixa_tipo.visible = t is not None
-            if t is not None:
-                titulo, explicacao, exemplo = F1_EXPLICACAO_TIPO[t]
-                faixa_tipo.content = ft.Container(
-                    bgcolor=cores.grafico_total_fundo, border_radius=12, padding=ft.Padding(16, 12, 16, 12),
-                    content=ft.Row(spacing=12, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                        ft.Icon(next(i for v, _, i in F1_TIPOS_COMPRA if v == t), size=22,
-                                color=cores.grafico_total_icone),
-                        ft.Column(expand=True, spacing=2, controls=[
-                            ft.Text(titulo, size=14, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
-                            ft.Text(explicacao, size=13, color=cores.texto_principal),
-                            ft.Text(exemplo, size=12, color=cores.texto_secundario)])]))
             recorrente = t in ("mensal", "anual")
-            campo_valor.label = (("Valor do primeiro mês" if t == "mensal" else "Valor do primeiro ano")
-                                 if recorrente and tipo["variavel"] else F1_ROTULO_VALOR[t])
+            campo_valor.label = (ROTULO_VALOR_RECORRENTE[t] if recorrente and tipo["variavel"] else F1_ROTULO_VALOR[t])
             campo_primeira.label = F1_ROTULO_PRIMEIRA.get(t, "Primeira fatura")
             campo_primeira.value = f1_nome_competencia(primeira["valor"])
-            campo_termino.value = texto_do_termino()
-            linha_tipo_de_valor.controls = [
-                ft.Text("Tipo de valor", size=12, color=cores.texto_secundario),
-                ft.Row(spacing=8, controls=[opcao_de_valor("fixo", "Valor fixo"),
-                                            opcao_de_valor("variavel", "Valor variável")])]
+            campo_termino.value = texto_do_termino_da_recorrencia(tipo)
             valor = parse_valor(campo_valor.value)
             if t == "parcelada":
                 quantidade = quantidade_de_parcelas(campo_parcelas.value)
                 resumo = (resumo_estimado_das_parcelas(valor, quantidade) if quantidade is not None else
                           {"valor": None, "primeira": None, "frase": database.MENSAGEM_QUANTIDADE_DE_PARCELAS})
                 campo_valor_parcela.value = valor_do_campo_estimado(resumo)
+                frase_parcelas["valor"] = resumo["frase"]
             f = supercontas.obter_fatura(superconta_id, primeira["valor"])
-            faixa.content = f1_faixa_da_compra(sc, f, primeira["valor"], modo)
-            efeito.value = f1_efeito_do_plano(plano_atual(valor))
-            efeito.visible = bool(efeito.value)
+            contexto.content = f1_faixa_da_compra(sc, f, primeira["valor"], modo)
+            efeito_texto.value = f1_sem_quebrar_moeda(f1_efeito_do_plano(plano_atual(valor)))
+            efeito.visible = bool(efeito_texto.value)
             previa.visible = t in ("parcelada", "mensal", "anual")
             if previa.visible:
                 titulo, linhas = f1_previa_do_tipo(superconta_id, tipo_para_planejar(), primeira["valor"], valor)
@@ -11142,33 +11377,46 @@ def main(page: ft.Page):
                     bgcolor=cores.fundo_card, border=ft.Border.all(1, cores.borda_suave), border_radius=12, padding=14,
                     content=ft.Column(spacing=8, controls=[
                         ft.Text(titulo, size=15, weight=ft.FontWeight.BOLD, color=cores.texto_principal), *linhas]))
-            # Ordem da Nova conta da 6.13: tipos, faixa, Nome | Categoria e os campos do tipo, em duas
-            # colunas; Data da compra | Descrição por último.
+
+        def ao_digitar(e=None):
+            recalcular()
+            if e is not None:
+                page.update()
+
+        def celula(controle, col=12):
+            return ft.Container(col=col, content=controle)
+
+        def montar():
+            """Cartões, faixa do tipo e a grade do tipo escolhido (ordem da Nova conta da 6.13)."""
+            t = tipo["tipo"]
+            desenhar_cartoes_de_tipo(cartoes_tipo, F1_TIPOS_COMPRA, t, tipos_da_conta_empilhados(page.width))
+            titulo, explicacao, exemplo = F1_EXPLICACAO_TIPO[t]
+            icone_tipo = next(i for v, _, i in F1_TIPOS_COMPRA if v == t)
+            faixa_tipo.content = faixa_do_formulario(icone_tipo, titulo, explicacao, exemplo=exemplo).content
+            faixa_tipo.bgcolor, faixa_tipo.border_radius = cores.grafico_total_fundo, 12
+            faixa_tipo.padding = ft.Padding(16, 12, 16, 12)
             controles = [celula(bloco_tipos), celula(faixa_tipo), celula(campo_nome, meia),
-                         celula(ft.Column(spacing=4, controls=[ft.Row(controls=[campo_categoria]), nota_categoria]),
-                                meia)]
-            if t is None:
-                controles += [celula(campo_valor, meia), celula(orientacao_primeira, meia)]
-            elif t == "unica":
-                controles += [celula(campo_valor, meia), celula(campo_primeira, meia)]
+                         celula(ft.Row(controls=[campo_categoria]), meia), linha_nota_categoria]
+            if t == "unica":
+                controles += [celula(campo_valor, meia), celula(campo_data, meia)]
             elif t == "parcelada":
                 controles += [celula(campo_valor, meia), celula(campo_parcelas, meia),
-                              celula(campo_primeira, meia), celula(campo_valor_parcela, meia)]
+                              celula(campo_data, meia), celula(campo_valor_parcela, meia)]
             else:
-                controles += [celula(linha_tipo_de_valor, meia), celula(campo_valor, meia),
-                              celula(campo_primeira, meia), celula(campo_termino, meia)]
-            controles += [celula(campo_data, meia), celula(campo_descricao, meia), celula(efeito), celula(previa)]
+                linha_inteira, forma = disposicao_tipo_de_valor(page.width)
+                tipo_de_valor = campo_tipo_de_valor(t, forma, tipo["variavel"], escolher_valor, prefixo="f1_",
+                                                    data_informacao="f1_informacao_compra")
+                if linha_inteira:
+                    controles += [celula(tipo_de_valor), celula(campo_valor, meia), celula(campo_data, meia),
+                                  celula(campo_termino)]
+                else:
+                    controles += [celula(tipo_de_valor, meia), celula(campo_valor, meia),
+                                  celula(campo_data, meia), celula(campo_termino, meia)]
+            controles += [celula(campo_primeira), celula(campo_descricao), efeito, previa]
             grade.controls = controles
-            page.update()
+            recalcular()
 
-        def abrir_primeira(e=None):
-            f1_dialogo_primeira_fatura(primeira, atualizar, focar_primeira,
-                                       titulo=F1_ROTULO_PRIMEIRA.get(tipo["tipo"], "Primeira fatura"))
-
-        campo_primeira.on_click = botao_primeira.on_click = abrir_primeira
-        campo_valor.on_change = atualizar
-        ligar_contador_de_limite(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA)
-        ligar_contador_de_limite(campo_descricao, "descricao", limites.LIMITE_DESCRICAO)
+        campo_valor.on_change = ao_digitar
 
         def salvar():
             nome = (campo_nome.value or "").strip()
@@ -11183,7 +11431,6 @@ def main(page: ft.Page):
                 erro_de_limite("nome_conta", nome, limites.LIMITE_NOME_CONTA)
                 or erro_de_limite("descricao", descricao, limites.LIMITE_DESCRICAO)
                 or ("Informe um valor válido." if valor is None else "")
-                or ("Escolha o tipo da compra (única, parcelada, mensal ou anual)." if tipo["tipo"] is None else "")
                 or (database.MENSAGEM_QUANTIDADE_DE_PARCELAS if parcelada and quantidade is None else "")
                 or ("O término não pode ser anterior à primeira fatura."
                     if termino is not None and termino < primeira["valor"] else "")
@@ -11215,21 +11462,52 @@ def main(page: ft.Page):
                     modo=modo_do_plano, variavel=variavel),
                 lambda: mostrar_detalhes_superconta(superconta_id, primeira["valor"], mes_inicio), recusar)
 
-        rodape = f1_rodape(erro, [
-            f1_botao_cancelar(voltar, {"xs": 4, "sm": 3, "md": 2}),
-            f1_botao_principal("Salvar compra", ft.Icons.SAVE_OUTLINED, salvar, {"xs": 8, "sm": 5, "md": 3},
-                               data="f1_salvar_compra"),
-        ], "f1_rodape_registrar_compra")
+        # ---- rodapé e cabeçalho da Nova conta
+        botao_cancelar = ft.Button(content="Cancelar", col={"xs": 5, "sm": 4, "md": 3}, height=44,
+                                   on_click=lambda e: voltar(), data="f1_cancelar_compra",
+                                   style=estilo_botao_rodape(cores.botao_secundario_fundo, cores.botao_secundario_texto,
+                                                             ft.BorderSide(1, cores.borda_suave)))
+        botao_salvar = ft.Button(content="Salvar compra", icon=ft.Icons.SAVE_OUTLINED, col={"xs": 7, "sm": 6, "md": 4},
+                                 height=44, data="f1_salvar_compra", on_click=lambda e: salvar(),
+                                 style=estilo_botao_rodape(cores.acao_primaria, cores.texto_sobre_acao))
+        rodape = f1_rodape(erro, [botao_cancelar, botao_salvar], "f1_rodape_registrar_compra")
         if modo == "detalhar":
-            orientacao = f1_aviso("Identifique uma compra que já faz parte do total da fatura. Ela usa as compras "
-                                  "não detalhadas, e o total não muda.", data="f1_aviso_detalhar")
+            orientacao = faixa_do_formulario(
+                ft.Icons.PLAYLIST_ADD_CHECK, "Compra que já está no total",
+                "Identifique uma compra que já faz parte do total da fatura. Ela usa as compras não detalhadas, "
+                "e o total não muda.", data="f1_aviso_detalhar", aviso=True)
         else:
-            orientacao = f1_aviso("Registre uma compra nova. O valor dela é somado ao total da fatura.",
-                                  data="f1_aviso_adicionar")
+            orientacao = faixa_do_formulario(
+                ft.Icons.ADD_CIRCLE_OUTLINE, "Compra nova",
+                "Registre uma compra nova. O valor dela é somado ao total da fatura.", data="f1_aviso_adicionar",
+                aviso=True)
         titulo = "Detalhar compra" if modo == "detalhar" else "Adicionar compra"
-        f1_mostrar_formulario(f1_cabecalho_613(titulo, voltar, "f1_cabecalho_registrar_compra"),
-                              [orientacao, faixa, grade], rodape, "f1_registrar_compra")
-        atualizar()
+        cabecalho = f1_cabecalho_613(titulo, voltar, "f1_cabecalho_registrar_compra")
+        montar()
+        area = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, controls=[
+            ft.Container(padding=ft.Padding(20, 16, 20, 20), content=ft.Column(
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH, spacing=14,
+                controls=[cabecalho, orientacao, contexto, grade])),
+        ])
+
+        def forma_da_tela():
+            return tipos_da_conta_empilhados(page.width), disposicao_tipo_de_valor(page.width)
+
+        forma = {"valor": forma_da_tela()}
+
+        def ao_redimensionar(e):
+            # Como na Nova conta: só remonta se os cartões ou o Tipo de valor mudarem de forma.
+            if not tela_aberta():
+                return
+            nova = forma_da_tela()
+            if nova != forma["valor"]:
+                forma["valor"] = nova
+                montar()
+                page.update()
+
+        page.on_resize = ao_redimensionar
+        page.add(ft.Column(data="f1_registrar_compra", expand=True, spacing=0,
+                           horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[area, rodape]))
 
     def mostrar_editar_compra(conta_id, mes_inicio=None):
         """Editar compra: padrão de Editar conta 6.11, com as regras da compra
@@ -11556,16 +11834,9 @@ def main(page: ft.Page):
             tela["ativa"] = False
             mostrar_tela_principal()
 
-        def estilo_criacao(icone=None):
-            estilo = dict(**estilo_campo_texto(), border_radius=RAIO_EDICAO, border_width=1,
-                          focused_border_width=2, text_size=15)
-            if icone is not None:
-                estilo["prefix_icon"] = ft.Icon(icone, size=20, color=cores.texto_secundario)
-            return estilo
-
-        def texto(valor, tamanho=14, negrito=False, cor=None, **opcoes):
-            return ft.Text(valor, size=tamanho, weight=ft.FontWeight.BOLD if negrito else ft.FontWeight.NORMAL,
-                           color=cor or cores.texto_principal, **opcoes)
+        # F1, Etapa 1A: as peças do formulário são as compartilhadas com Adicionar/Detalhar compra.
+        estilo_criacao = estilo_campo_criacao
+        texto = texto_do_formulario
 
         async def focar_depois(controle):
             await asyncio.sleep(0.05)
@@ -11576,46 +11847,15 @@ def main(page: ft.Page):
             except Exception:  # noqa: BLE001 -- foco é só conveniência do teclado
                 pass
 
-        def faixa(icone, titulo, conteudo, data=None, aviso=False):
-            fundo = cores.aviso_fundo if aviso else cores.grafico_total_fundo
-            cor_titulo = cores.aviso_texto if aviso else cores.texto_sucesso
-            cor_icone = cores.aviso_icone if aviso else cores.grafico_total_icone
-            return ft.Container(
-                data=data, bgcolor=fundo, border_radius=12, padding=ft.Padding(16, 12, 16, 12),
-                content=ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                    ft.Icon(icone, size=26, color=cor_icone),
-                    ft.Column(expand=True, spacing=2, controls=[
-                        texto(titulo, 15, True, cor_titulo),
-                        texto(conteudo, 13, cor=cores.aviso_texto if aviso else cores.texto_principal),
-                    ]),
-                ]),
-            )
+        faixa = faixa_do_formulario
 
         # ------------------------------------------------------------------ conta comum
         def mostrar_informacao(mensagem):
             # Mesmo padrão dos rótulos do comparativo: toque no "i" mostra o texto num aviso curto.
-            page.show_dialog(ft.SnackBar(ft.Text(mensagem, color=cores.fundo_card), bgcolor=cores.texto_principal,
-                                         data="informacao_nova_conta"))
-            page.update()
+            mostrar_informacao_curta(mensagem, "informacao_nova_conta")
 
-        def ligar_contador_interno(campo, chave, limite):
-            """Contador dentro do campo, à direita, na linha do conteúdo (suffix_icon fica sempre visível
-            e o texto nunca passa por baixo dele). Limite, recusa, "Limite atingido" e som continuam os
-            de `LimiteDoCampo`; só o contador de baixo (que reservava uma linha) fica desligado."""
-            contador = ft.Text(texto_contador(campo.value, limite), size=12, color=cores.texto_secundario,
-                               data=f"contador_{chave}_nova_conta")
-            # Largura fixa para o maior contador do limite ("250/250"): sem ela, o alinhamento faria o
-            # Container ocupar a largura toda e espremer o texto; com ela, o contador fica centrado na
-            # altura do campo, à direita, e o texto quebra antes dele.
-            largura = 8 * len(f"{limite}/{limite}") + 16
-            campo.suffix_icon = ft.Container(content=contador, width=largura, padding=ft.Padding(0, 0, 12, 0),
-                                             alignment=ft.Alignment.CENTER_RIGHT)
-
-            def ao_mudar(e):
-                contador.value = texto_contador(campo.value, limite)
-
-            ligar_contador_de_limite(campo, chave, limite, ao_mudar=ao_mudar, mostrar_contador=False)
-            return contador
+        def ligar_contador_interno_nova_conta(campo, chave, limite):
+            return ligar_contador_interno(campo, chave, limite, f"contador_{chave}_nova_conta")
 
         campo_nome = ft.TextField(
             label="Nome da conta", hint_text="Ex: Aluguel, Internet...", color=cores.texto_principal,
@@ -11631,8 +11871,8 @@ def main(page: ft.Page):
             multiline=True, min_lines=2, max_lines=8, color=cores.texto_principal,
             **estilo_criacao(ft.Icons.NOTES),
         )
-        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA)
-        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO)
+        ligar_contador_interno_nova_conta(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA)
+        ligar_contador_interno_nova_conta(campo_descricao, "descricao", limites.LIMITE_DESCRICAO)
 
         def ao_escolher_data(e):
             if e.control.value:
@@ -11692,24 +11932,8 @@ def main(page: ft.Page):
 
         # Valor por parcela (estimado): campo informativo, do tamanho dos outros, com o mesmo cálculo
         # do banco (D3: a diferença de centavos fica na 1ª parcela). O "i" mostra a distribuição.
-        frase_parcelas = {"valor": TEXTO_SEM_ESTIMATIVA_PARCELAS}
-        info_parcelas = ft.IconButton(
-            icon=icone_com_nome(ft.Icons.INFO_OUTLINE, "Como as parcelas serão registradas", cores.acao_primaria, 20),
-            icon_color=cores.acao_primaria, data="info_parcelas_nova_conta",
-            on_click=lambda e: mostrar_informacao(frase_parcelas["valor"]),
-        )
-        estilo_estimado = estilo_criacao()
-        estilo_estimado.pop("text_size")
-        campo_valor_parcela = ft.TextField(
-            label="Valor por parcela (estimado)", value="—", read_only=True, can_request_focus=False,
-            multiline=True, min_lines=1, max_lines=2, data="valor_por_parcela_estimado",
-            filled=True, fill_color=cores.grafico_total_fundo, suffix_icon=info_parcelas,
-            prefix_icon=ft.Icon(ft.Icons.CALCULATE_OUTLINED, size=20, color=cores.grafico_total_icone),
-            # 6.13.1 (RNF09): cor explícita no próprio campo, a mesma do text_style (sem mudança visual).
-            color=cores.texto_sucesso,
-            text_style=ft.TextStyle(size=16, weight=ft.FontWeight.BOLD, color=cores.texto_sucesso),
-            **estilo_estimado,
-        )
+        campo_valor_parcela, frase_parcelas = campo_valor_estimado_das_parcelas(
+            "valor_por_parcela_estimado", "info_parcelas_nova_conta")
 
         def atualizar_resumo_parcelas(e=None):
             quantidade = quantidade_de_parcelas(campo_parcelas.value)
@@ -11737,143 +11961,19 @@ def main(page: ft.Page):
         )
 
         def texto_do_termino():
-            if recorrencia["sem_termino"]:
-                return "Sem data de término"
-            return f"Até {MESES_PT[int(recorrencia['mes']) - 1].lower()} de {recorrencia['ano']}"
+            return texto_do_termino_da_recorrencia(recorrencia)
 
         def mostrar_dialogo_termino(e=None):
-            rascunho = dict(recorrencia)
-            sem_termino = ft.Switch(value=rascunho["sem_termino"], active_color=cores.acao_primaria,
-                                    data="sem_termino_recorrencia")
-            ano_atual = date.today().year
-            campo_mes = ft.Dropdown(
-                label="Mês", color=cores.texto_principal, expand=True, value=rascunho["mes"],
-                options=[ft.dropdown.Option(key=str(i), text=MESES_PT[i - 1]) for i in range(1, 13)],
-                **estilo_lista(),
-            )
-            campo_ano = ft.Dropdown(
-                label="Ano", color=cores.texto_principal, expand=True, value=rascunho["ano"],
-                options=[ft.dropdown.Option(key=str(a), text=str(a)) for a in range(ano_atual, ano_atual + 11)],
-                **estilo_lista(),
-            )
-            # Em telas estreitas, Mês e Ano ficam um sobre o outro para não cortar o texto.
-            estreita = isinstance(page.width, (int, float)) and 0 < page.width < 600
-            if estreita:
-                campo_mes.expand = campo_ano.expand = False
-            # 6.13: Mês e Ano ficam sempre visíveis; com "Sem data de término" ativado, desabilitados.
-            linha_mes_ano = (ft.Column(spacing=12, controls=[campo_mes, campo_ano],
-                                       horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
-                             if estreita else
-                             ft.Row(spacing=8, controls=[campo_mes, campo_ano]))
-
-            def habilitar_mes_ano():
-                inativos = bool(rascunho["sem_termino"])
-                campo_mes.disabled = campo_ano.disabled = inativos
-                # As cores dos campos são explícitas; a opacidade deixa claro que estão inativos.
-                linha_mes_ano.opacity = 0.45 if inativos else 1.0
-
-            habilitar_mes_ano()
-
-            def ao_mudar_sem_termino(ev):
-                rascunho["sem_termino"] = sem_termino.value
-                habilitar_mes_ano()
-                page.update()
-
-            def ao_mudar_mes(ev):
-                rascunho["mes"] = campo_mes.value
-
-            def ao_mudar_ano(ev):
-                rascunho["ano"] = campo_ano.value
-
-            sem_termino.on_change = ao_mudar_sem_termino
-            campo_mes.on_select = ao_mudar_mes
-            campo_ano.on_select = ao_mudar_ano
-
-            def fechar():
-                page.pop_dialog()
-                page.update()
-                page.run_task(focar_depois, botao_termino)
-
-            def confirmar(ev):
-                recorrencia.update({k: rascunho[k] for k in ("sem_termino", "mes", "ano")})
+            def ao_confirmar():
                 campo_termino.value = texto_do_termino()
-                fechar()
 
-            page.show_dialog(ft.AlertDialog(
-                modal=True, bgcolor=cores.fundo_dialogo, data="dialogo_termino",
-                title=ft.Text("Término da recorrência", color=cores.texto_principal),
-                content=ft.Column(tight=True, spacing=12, width=420, controls=[
-                    ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                        ft.Text("Sem data de término", size=13, color=cores.texto_principal), sem_termino]),
-                    linha_mes_ano,
-                    ft.Text(value="", color=cores.texto_erro, size=12),
-                ]),
-                actions=[
-                    ft.TextButton(content="Cancelar", on_click=lambda ev: fechar(),
-                                  style=ft.ButtonStyle(color=cores.acao_primaria)),
-                    ft.Button(content="Confirmar", bgcolor=cores.acao_primaria, color=cores.texto_sobre_acao,
-                              on_click=confirmar),
-                ],
-            ))
-            page.run_task(focar_depois, sem_termino)
+            mostrar_dialogo_termino_da_recorrencia(recorrencia, ao_confirmar, focar_depois, botao_termino)
 
         campo_termino.on_click = mostrar_dialogo_termino
         botao_termino.on_click = mostrar_dialogo_termino
 
-        # Tipo de valor (só Mensal e Anual): um campo com borda, rótulo na borda e a altura dos outros
-        # (caixa de 48 px), com Valor fixo | Valor variável dentro. Fixo é o padrão, como na 6.12.
-        # Cada opção é um botão (escolhe) e um "i" separado (só informa; não muda a escolha).
-        ALTURA_CAMPO = 48
-
-        def opcao_de_valor(valor, rotulo, periodo, lado_a_lado):
-            ativo = (valor == "variavel") == recorrencia["variavel"]
-            mensagem = TEXTOS_TIPO_DE_VALOR[periodo][valor]
-            indicador = ft.Icon(ft.Icons.RADIO_BUTTON_CHECKED if ativo else ft.Icons.RADIO_BUTTON_UNCHECKED, size=18,
-                                color=cores.acao_primaria if ativo else cores.texto_secundario,
-                                semantics_label="Selecionado" if ativo else "Não selecionado")
-            escolher = ft.TextButton(
-                data=f"comportamento_{valor}", expand=True, height=34, on_click=lambda e: escolher_comportamento(valor),
-                style=ft.ButtonStyle(color=cores.texto_principal, padding=ft.Padding(8, 0, 2, 0),
-                                     alignment=ft.Alignment.CENTER_LEFT, shape=ft.RoundedRectangleBorder(radius=8)),
-                content=ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                    indicador, ft.Text(rotulo, size=13, weight=ft.FontWeight.BOLD, color=cores.texto_principal,
-                                       no_wrap=True)]),
-            )
-            info = ft.IconButton(
-                icon=icone_com_nome(ft.Icons.INFO_OUTLINE, f"Sobre {rotulo.lower()}", cores.texto_secundario, 18),
-                icon_size=18, icon_color=cores.texto_secundario, data=f"info_comportamento_{valor}",
-                width=30, height=30, padding=0, tooltip=mensagem,
-                size_constraints=ft.BoxConstraints(min_width=30, min_height=30, max_width=30, max_height=30),
-                on_click=lambda e: mostrar_informacao(mensagem),
-            )
-            return ft.Container(
-                expand=lado_a_lado, height=36, border_radius=8,
-                bgcolor=cores.grafico_total_fundo if ativo else cores.fundo_card,
-                border=ft.Border.all(1.5 if ativo else 1, cores.acao_primaria if ativo else cores.borda_suave),
-                padding=ft.Padding(0, 0, 2, 0), data=f"opcao_{valor}",
-                content=ft.Row(spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[escolher, info]),
-            )
-
-        def campo_tipo_de_valor(periodo, forma):
-            lado_a_lado = forma != "empilhada"
-            opcoes = [opcao_de_valor("fixo", "Valor fixo", periodo, lado_a_lado),
-                      opcao_de_valor("variavel", "Valor variável", periodo, lado_a_lado)]
-            miolo = (ft.Row(spacing=8, expand=True, controls=opcoes) if lado_a_lado else
-                     ft.Column(spacing=6, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                               controls=opcoes))
-            icone = [ft.Icon(ft.Icons.PRICE_CHANGE_OUTLINED, size=20, color=cores.texto_secundario)] \
-                if forma == "com_icone" else []
-            caixa = ft.Container(
-                height=ALTURA_CAMPO if lado_a_lado else None, border=ft.Border.all(1, cores.borda_campo),
-                border_radius=RAIO_EDICAO,
-                padding=ft.Padding(12 if icone else 5, 5, 5, 5),
-                content=ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=icone + [miolo]),
-            )
-            # Rótulo na borda, como o rótulo flutuante dos campos (o fundo da página "corta" a linha).
-            rotulo = ft.Container(left=10, top=-8, padding=ft.Padding(4, 0, 4, 0), bgcolor=cores.fundo_pagina,
-                                  content=ft.Text("Tipo de valor", size=12, color=cores.texto_secundario))
-            return ft.Stack(data="linha_comportamento_valor", clip_behavior=ft.ClipBehavior.NONE,
-                            controls=[caixa, rotulo])
+        def campo_tipo_de_valor_nova_conta(periodo, forma):
+            return campo_tipo_de_valor(periodo, forma, recorrencia["variavel"], escolher_comportamento)
 
         def escolher_comportamento(valor):
             recorrencia["variavel"] = valor == "variavel"
@@ -11904,7 +12004,7 @@ def main(page: ft.Page):
         # ------------------------------------------------------------------ superconta (só visual)
         campo_nome_sc = ft.TextField(
             label="Nome da superconta", hint_text="Ex: Cartão de crédito", color=cores.texto_principal,
-            counter=texto_contador("", limites.LIMITE_NOME_CONTA), data="nome_superconta",
+            data="nome_superconta",
             **estilo_criacao(ft.Icons.DESCRIPTION_OUTLINED),
         )
         campo_valor_sc = ft.TextField(
@@ -11915,10 +12015,12 @@ def main(page: ft.Page):
         campo_descricao_sc = ft.TextField(
             label="Descrição (opcional)", hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres",
             multiline=True, min_lines=2, max_lines=8, color=cores.texto_principal,
-            counter=texto_contador("", limites.LIMITE_DESCRICAO), **estilo_criacao(ft.Icons.NOTES),
+            **estilo_criacao(ft.Icons.NOTES),
         )
-        ligar_contador_de_limite(campo_nome_sc, "nome_conta", limites.LIMITE_NOME_CONTA)
-        ligar_contador_de_limite(campo_descricao_sc, "descricao", limites.LIMITE_DESCRICAO)
+        # F1, Etapa 1A (Observação 01): contadores dentro dos campos, como os da conta comum.
+        ligar_contador_interno(campo_nome_sc, "nome_conta", limites.LIMITE_NOME_CONTA, "contador_nome_superconta")
+        ligar_contador_interno(campo_descricao_sc, "descricao", limites.LIMITE_DESCRICAO,
+                               "contador_descricao_superconta")
 
         def ao_escolher_data_sc(e):
             if e.control.value:
@@ -11991,10 +12093,7 @@ def main(page: ft.Page):
         # ------------------------------------------------------------------ rodapé
         erro = ft.Text(value="", color=cores.texto_erro, size=12)
 
-        def estilo_rodape(fundo, texto_cor, borda=None):
-            return ft.ButtonStyle(bgcolor=fundo, color=texto_cor, side=borda,
-                                  shape=ft.RoundedRectangleBorder(radius=RAIO_EDICAO), padding=ft.Padding(8, 0, 8, 0),
-                                  text_style=ft.TextStyle(size=14, weight=ft.FontWeight.BOLD))
+        estilo_rodape = estilo_botao_rodape
 
         def novo_cancelar(col):
             return ft.Button(content="Cancelar", col=col, height=44, on_click=lambda e: sair(),
@@ -12087,38 +12186,7 @@ def main(page: ft.Page):
 
             tipo = recorrencia["tipo"]
             empilhado = tipos_da_conta_empilhados(page.width)
-            for cartao, (valor, rotulo, icone) in zip(cartoes_tipo, TIPOS):
-                ativo = valor == tipo
-                cor = cores.chip_ativo_texto if ativo else cores.texto_principal
-                # 6.13.1 (RNF09): cor de texto explícita no próprio botão, como nos cartões Conta comum |
-                # Superconta; a mesma do nome e da marca (o conteúdo já tinha cor própria).
-                cartao.color = cor
-                cartao.height = 72 if empilhado else 56
-                cartao.style = ft.ButtonStyle(
-                    bgcolor=cores.chip_ativo_fundo if ativo else cores.fundo_card,
-                    side=None if ativo else ft.BorderSide(1, cores.borda_suave),
-                    shape=ft.RoundedRectangleBorder(radius=12),
-                    padding=ft.Padding(4, 4, 4, 4) if empilhado else ft.Padding(8, 4, 8, 4), elevation=0)
-                simbolo = ft.Icon(icone, size=22, color=cor if ativo else cores.acao_primaria)
-                nome = ft.Text(rotulo, size=14, weight=ft.FontWeight.BOLD, color=cor,
-                               text_align=ft.TextAlign.CENTER if empilhado else ft.TextAlign.START)
-                marca = (ft.Icon(ft.Icons.CHECK_CIRCLE, size=18, color=cor, semantics_label="Selecionado")
-                         if ativo else ft.Container(width=18, height=18))
-                if empilhado:
-                    miolo = ft.Column(spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                                      alignment=ft.MainAxisAlignment.CENTER, controls=[simbolo, nome])
-                else:
-                    miolo = ft.Row(spacing=8, alignment=ft.MainAxisAlignment.CENTER,
-                                   vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                   controls=[simbolo, ft.Container(content=nome, expand=False)])
-                cartao.content = ft.Stack(expand=True, controls=[
-                    # Empilhado, a marca fica no canto acima do ícone; sem recuo
-                    # lateral, "Recorrente" cabe inteiro em 320 px.
-                    ft.Container(expand=True, alignment=ft.Alignment.CENTER,
-                                 padding=ft.Padding(0, 0, 0, 0) if empilhado else ft.Padding(14, 0, 14, 0),
-                                 content=miolo),
-                    ft.Container(right=0, top=0, content=marca),
-                ])
+            desenhar_cartoes_de_tipo(cartoes_tipo, TIPOS, tipo, empilhado)
             titulo, conteudo = FAIXAS_NOVA_CONTA[tipo]
             icone_tipo = next(i for v, _, i in TIPOS if v == tipo)
             faixa_tipo.content = faixa(icone_tipo, titulo, conteudo).content
@@ -12146,10 +12214,10 @@ def main(page: ft.Page):
                 if linha_inteira:
                     # Meia coluna estreita demais para as duas opções: Tipo de valor na linha toda,
                     # Valor | Primeiro vencimento e Término na linha toda (nenhuma meia coluna vazia).
-                    controles += [celula(campo_tipo_de_valor(tipo, forma)), celula(campo_valor, meia),
+                    controles += [celula(campo_tipo_de_valor_nova_conta(tipo, forma)), celula(campo_valor, meia),
                                   celula(campo_data, meia), celula(campo_termino)]
                 else:
-                    controles += [celula(campo_tipo_de_valor(tipo, forma), meia), celula(campo_valor, meia),
+                    controles += [celula(campo_tipo_de_valor_nova_conta(tipo, forma), meia), celula(campo_valor, meia),
                                   celula(campo_data, meia), celula(campo_termino, meia)]
             grade.controls = controles + [celula(campo_descricao)]
             linha_botoes.controls = [botao_cancelar, botao_salvar]
@@ -12271,17 +12339,7 @@ def main(page: ft.Page):
 
         # Em janela estreita, Voltar fica numa linha própria (sem quebrar a palavra) e o título centralizado
         # embaixo; a partir de sm, os dois na mesma linha, com o título no centro.
-        cabecalho = ft.ResponsiveRow(spacing=0, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                     data="cabecalho_nova_conta", controls=[
-            ft.Container(col={"xs": 12, "sm": 3}, alignment=ft.Alignment.CENTER_LEFT, content=ft.TextButton(
-                content="Voltar", icon=ft.Icons.ARROW_BACK, data="voltar_nova_conta", on_click=lambda e: sair(),
-                style=ft.ButtonStyle(color=cores.acao_primaria, bgcolor=cores.grafico_total_fundo,
-                                     shape=ft.RoundedRectangleBorder(radius=10), padding=ft.Padding(10, 4, 14, 4),
-                                     text_style=ft.TextStyle(size=15, weight=ft.FontWeight.BOLD)))),
-            ft.Container(col={"xs": 12, "sm": 6}, alignment=ft.Alignment.CENTER, content=ft.Text(
-                "Nova conta", size=20, weight=ft.FontWeight.BOLD, color=cores.texto_principal)),
-            ft.Container(col={"xs": 0, "sm": 3}),
-        ])
+        cabecalho = cabecalho_do_formulario("Nova conta", sair, "cabecalho_nova_conta", "voltar_nova_conta")
         rodape = ft.Container(
             data="rodape_nova_conta", bgcolor=cores.fundo_pagina,
             border=ft.Border(top=ft.BorderSide(1, cores.divisor)), padding=ft.Padding(20, 2, 20, 14),

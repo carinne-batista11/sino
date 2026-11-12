@@ -365,16 +365,15 @@ class TestRegistrarCompra(TesteF1Interface):
         pagina = self.abrir()
         self.abrir_formulario(pagina)
         rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
-        self.assertTrue({"Nome da compra", "Valor da compra", "Data da compra", "Categoria",
-                         "Descrição (opcional)"} <= rotulos)
+        self.assertTrue({"Nome da compra", "Valor da compra", "Data da compra (opcional)", "Categoria",
+                         "Descrição (opcional)", "Fatura de destino"} <= rotulos)  # Etapa 1A: Única na abertura
         self.assertIsNotNone(self.por_data(pagina, "f1_tipo_compra"))  # 6.13.1: cartões de tipo no formulário
         self.assertNotIn("Data de vencimento", rotulos)  # sem vencimento próprio
         contexto = self.textos(pagina, self.por_data(pagina, "f1_contexto_compra"))
         self.assertTrue({"Cartão do Nubank", "20/09/2026", "R$ 800,00", "R$ 540,00"} <= set(contexto))
-        # Antes do tipo, a fatura não aparece: só a orientação (pedido de 03/11).
-        self.assertIsNone(self.por_data(pagina, "f1_primeira_fatura"))
-        self.assertIsNotNone(self.por_data(pagina, "f1_orientacao_primeira"))
-        self.configurar_tipo(pagina, "unica")
+        # Etapa 1A (Observação 05): Única vem escolhida, então a fatura aparece desde a abertura (antes,
+        # sem tipo, só a orientação do pedido de 03/11).
+        self.assertIsNone(self.por_data(pagina, "f1_orientacao_primeira"))
         self.assertEqual(self.campo(pagina, "Fatura de destino").value, "Setembro de 2026")
 
     def test_parcelada_mostra_a_previa_e_grava_pelo_total(self):
@@ -644,7 +643,8 @@ class TestRefinamentoTipoDaCompra(TesteF1Interface):
     def test_explicacao_e_exemplo_de_cada_tipo(self):
         pagina = self.abrir()
         self.abrir_formulario(pagina)
-        self.assertFalse(self.por_data(pagina, "f1_explicacao_tipo").visible)  # sem tipo, sem faixa
+        # Etapa 1A (Observação 05): Única vem escolhida, com a faixa dela.
+        self.assertEqual(self.textos(pagina, self.por_data(pagina, "f1_explicacao_tipo"))[0], "Compra única")
         esperado = {"unica": "Compra única", "parcelada": "Compra parcelada", "mensal": "Recorrência mensal",
                     "anual": "Recorrência anual"}
         for tipo, titulo in esperado.items():
@@ -700,21 +700,26 @@ class TestRefinamentoTipoDaCompra(TesteF1Interface):
         self.abrir_formulario(pagina)
         self.campo(pagina, "Nome da compra").value = "Luz do sítio"
         self.clicar(pagina, self.por_data(pagina, "f1_tipo_compra_mensal"))
-        self.clicar(pagina, self.por_data(pagina, "f1_valor_variavel"))
+        self.clicar(pagina, self.por_data(pagina, "f1_comportamento_variavel"))  # Etapa 1A: peça da Nova conta
         self.digitar(pagina, self.campo(pagina, "Valor do primeiro mês"), "90,00")
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
         luz = [l for l in supercontas.obter_fatura(self.sc, "2026-10")["lancamentos"] if l["nome"] == "Luz do sítio"][0]
         self.assertTrue(luz["valor_pendente"])
         self.assertTrue(luz["variavel"])
 
-    def test_sem_tipo_nao_salva(self):
+    def test_unica_ja_vem_escolhida_e_salva_sem_tocar_no_cartao(self):
+        """Etapa 1A (Observação 05): antes, sem tipo, o Salvar pedia "Escolha o tipo da compra"; agora a
+        compra abre como Única, com os campos dela, e grava como única."""
         pagina = self.abrir()
         self.abrir_formulario(pagina)
+        self.assertTrue(any(isinstance(c, ft.Icon) and c.semantics_label == "Selecionado" for c, _ in
+                            percorrer_com_fundo(self.por_data(pagina, "f1_tipo_compra_unica"), "#000000")))
+        self.assertEqual(self.campo(pagina, "Fatura de destino").value, "Setembro de 2026")
         self.campo(pagina, "Nome da compra").value = "Pão"
         self.campo(pagina, "Valor da compra").value = "10,00"
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
-        self.assertIn("Escolha o tipo da compra (única, parcelada, mensal ou anual).", self.textos(pagina))
-        self.assertEqual(self.consultar("SELECT COUNT(*) FROM contas WHERE nome = 'Pão'")[0][0], 0)
+        self.assertNotIn("Escolha o tipo da compra (única, parcelada, mensal ou anual).", self.textos(pagina))
+        self.assertEqual(self.consultar("SELECT COUNT(*), MAX(serie_id) FROM contas WHERE nome = 'Pão'")[0], (1, None))
 
 
 class TestRefinamentoDetalhes(TesteF1Interface):

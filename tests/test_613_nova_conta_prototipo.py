@@ -607,8 +607,17 @@ class TestSuperconta(Base):
         # F1 sobre a 6.13.1: a faixa "Supercontas em desenvolvimento" saiu (a Superconta grava).
         textos = [c.value for c in self.controles(ft.Text)]
         self.assertNotIn(main.TITULO_SUPERCONTA_EM_DESENVOLVIMENTO, textos)
-        self.assertEqual(self.campo("Nome da superconta").counter, main.texto_contador("", 30))
-        self.assertEqual(self.campo("Descrição (opcional)").counter, main.texto_contador("", 250))
+        # F1, Etapa 1A (Observação 01): contadores DENTRO dos campos, como os da conta comum; nenhum
+        # contador embaixo. Limite e bloqueio continuam (30 e 250).
+        for rotulo, data, limite in (("Nome da superconta", "contador_nome_superconta", 30),
+                                     ("Descrição (opcional)", "contador_descricao_superconta", 250)):
+            campo = self.campo(rotulo)
+            self.assertIsNone(campo.counter)
+            self.assertEqual(campo.suffix_icon.content.data, data)
+            self.assertEqual(campo.suffix_icon.content.value, main.texto_contador("", limite))
+        self.escrever("Nome da superconta", "Cartão")
+        self.assertEqual(self.com_data("contador_nome_superconta").value, "6/30")
+        self.assertIsNone(self.campo("Nome da superconta").counter)
         self.assertTrue(self.campo("Detalhamento da fatura").read_only)
 
     def test_botoes_de_gravacao_cinza_e_desabilitados(self):
