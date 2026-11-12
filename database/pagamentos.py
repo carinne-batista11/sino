@@ -259,10 +259,13 @@ def desfazer_pagamentos(conta_id, modo, ids_esperados):
     return obter_situacao(conta_id)
 
 
-def registrar_pagamento_parcial(conta_id, valor_centavos, data_pagamento=None, saldo_esperado_centavos=None):
+def registrar_pagamento_parcial(conta_id, valor_centavos, data_pagamento=None, saldo_esperado_centavos=None,
+                                apos_inserir=None):
     """Registra um pagamento desta ocorrência (só dela). Quita a conta quando
     o pagamento completa o valor. Recusa (PagamentoError) sem gravar nada.
-    Devolve a situação atualizada (`obter_situacao`)."""
+    Devolve a situação atualizada (`obter_situacao`). `apos_inserir(cursor,
+    pagamento_id)` (F1, opcional): roda na MESMA transação, logo depois do
+    registro; se falhar, nada é gravado."""
     if not isinstance(valor_centavos, int) or isinstance(valor_centavos, bool) or valor_centavos <= 0:
         raise ValorDePagamentoInvalidoError()
     data_pagamento = data_pagamento or db.date.today().isoformat()
@@ -297,6 +300,8 @@ def registrar_pagamento_parcial(conta_id, valor_centavos, data_pagamento=None, s
              "integral" if pago_centavos == 0 and valor_centavos == saldo else "parcial",
              datetime.now().isoformat(timespec="seconds")),
         )
+        if apos_inserir is not None:
+            apos_inserir(cursor, cursor.lastrowid)
         if valor_centavos == saldo:
             cursor.execute(
                 "UPDATE contas SET status = 'pago', data_pagamento = "

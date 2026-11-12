@@ -185,3 +185,12 @@ class TesteComBancoTemporario(unittest.TestCase):
         )
         self.assertEqual(len(linhas), 1, f"esperava 1 ocorrência em {data_iso}")
         return linhas[0][0]
+
+
+def remover_objetos_v12(executar):
+    """F1 (v12): o banco dos testes nasce v12; para montar um banco de versão anterior,
+    tira os objetos da v12 (gatilhos, índices e tabelas das Supercontas) antes dos da v11."""
+    executar(f"DROP TRIGGER IF EXISTS {db.GATILHO_F1_CONTAS}")
+    for tabela in reversed(list(db.DDL_V12)):
+        executar(f"DROP TABLE IF EXISTS {tabela}")
+

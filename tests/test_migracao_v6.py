@@ -176,14 +176,24 @@ class AuxiliaresBancoV6(TesteComBancoTemporario):
             conexao.close()
 
 
-    def assert_schema_v11(self, caminho):
-        """Schema atual (Sino 6.12): tudo da v10 + parcelamentos, séries de valor
-        variável e valores pendentes (com o gatilho), user_version 11."""
-        self.assert_schema_v10(caminho, versao=11)
+    def assert_schema_v11(self, caminho, versao=11):
+        """Sino 6.12: tudo da v10 + parcelamentos, séries de valor variável e
+        valores pendentes (com o gatilho), com a user_version indicada."""
+        self.assert_schema_v10(caminho, versao=versao)
         conexao = sqlite3.connect(caminho)
         try:
             self.assertEqual(db._estados_v11(conexao.cursor()),
                              {tabela: "valida" for tabela in db.DDL_V11})
+        finally:
+            conexao.close()
+
+    def assert_schema_v12(self, caminho):
+        """Schema atual (F1, v12): tudo da v11 + as tabelas das Supercontas (com
+        índices e gatilhos) e o gatilho em `contas`, user_version 12."""
+        self.assert_schema_v11(caminho, versao=12)
+        conexao = sqlite3.connect(caminho)
+        try:
+            self.assertEqual(set(db._estados_v12(conexao.cursor()).values()), {"valida"})
         finally:
             conexao.close()
     def validar_schema_v8(self, caminho):
@@ -296,7 +306,7 @@ class TesteMigracaoV6(AuxiliaresBancoV6):
     # ------------------------------------------------------------------
     def test_banco_novo_ja_nasce_v10_e_migracao_v6_nao_faz_nada(self):
         # Sino 6.10: criar_tabelas() cria o schema atual -- v11 desde a Sino 6.12 --, que contém a v6 a v10.
-        self.assert_schema_v11(self.caminho_banco)
+        self.assert_schema_v12(self.caminho_banco)
         self.assertTrue(db.validar_migracao_v6(self.caminho_banco)["ok"])
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 

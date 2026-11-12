@@ -15,6 +15,7 @@ import sqlite3
 import unittest
 from unittest import mock
 
+import apoio_banco
 from apoio_banco import TesteComBancoTemporario, _conectar_original, db
 
 import pagamentos
@@ -61,7 +62,9 @@ class BaseV11(TesteComBancoTemporario):
             conexao.close()
 
     def rebaixar_para_v10(self):
-        """O banco do teste nasce v11; sem os objetos da v11 e com user_version 10, é um banco da Sino 6.11."""
+        """O banco do teste nasce v12 (F1); sem os objetos da v12 e da v11 e com user_version 10, é um
+        banco da Sino 6.11."""
+        apoio_banco.remover_objetos_v12(self.executar)
         self.executar(f"DROP TRIGGER {db.GATILHO_PENDENTE_SEM_PAGAMENTOS}")
         for tabela in V11:
             self.executar(f"DROP TABLE {tabela}")
@@ -73,6 +76,14 @@ class BaseV11(TesteComBancoTemporario):
             conexao.close()
 
     def validar(self):
+        # F1: o schema atual é a v12; um banco que acabou de receber a migração v11 (user_version 11)
+        # é conferido pela validação da própria v11 -- a mesma que valia como "atual" na Sino 6.12.
+        if self.versao() == 11:
+            conexao = sqlite3.connect(self.caminho_banco)
+            try:
+                return db._verificar_schema_v11(conexao.cursor())
+            finally:
+                conexao.close()
         return db.validar_schema_atual(self.caminho_banco)
 
     def sem_violacoes(self):
@@ -83,8 +94,9 @@ class BaseV11(TesteComBancoTemporario):
 
 class TestBancoNovo(BaseV11):
     def test_nasce_v11_com_as_tabelas_vazias(self):
-        self.assertEqual(self.versao(), 11)
-        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, 11)
+        # F1: o banco novo nasce na v12 (Supercontas), com as tabelas da v11 iguais.
+        self.assertEqual(self.versao(), 12)
+        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, 12)
         self.assertIn(11, db.VERSOES_SUPORTADAS)
         self.assertEqual(self.estados(), {tabela: "valida" for tabela in V11})
         for tabela in V11:
@@ -182,7 +194,7 @@ class TestMigracao(BaseV11):
         self.assert_recusado(db.SchemaV11IncompativelError, "precisa passar pela migração v10")
 
     def test_versao_futura_e_recusada(self):
-        self.executar("PRAGMA user_version = 12")
+        self.executar("PRAGMA user_version = 13")  # F1: a v12 passou a ser conhecida
         self.assert_recusado(db.VersaoDeBancoNaoSuportadaError, "12")
 
     def test_v10_com_tabela_da_v11_ja_existente_e_recusado(self):

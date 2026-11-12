@@ -236,6 +236,10 @@ def _apagar_pagamentos(cursor, condicao, parametros):
     """Apaga os pagamentos (ativos e estornados) das contas que serão excluídas,
     na mesma transação da exclusão: nada fica órfão."""
     if _tabela_existe(cursor, TABELA_PAGAMENTOS):
+        if _tabela_existe(cursor, TABELA_F1_PAGAMENTOS_DESCRICAO):  # F1 (v12): descrição do pagamento
+            cursor.execute(f"DELETE FROM {TABELA_F1_PAGAMENTOS_DESCRICAO} WHERE pagamento_id IN "
+                           f"(SELECT id FROM {TABELA_PAGAMENTOS} WHERE conta_id IN "
+                           f"(SELECT id FROM contas WHERE {condicao}))", parametros)
         cursor.execute(f"DELETE FROM {TABELA_PAGAMENTOS} WHERE conta_id IN (SELECT id FROM contas WHERE {condicao})",
                        parametros)
 
@@ -249,13 +253,18 @@ def _apagar_complementos_de_contas(cursor, condicao, parametros):
             f"DELETE FROM {TABELA_VALOR_PENDENTE} WHERE conta_id IN (SELECT id FROM contas WHERE {condicao})",
             parametros,
         )
+    # F1 (v12): vínculos de fatura e de compra única das contas excluídas.
+    for tabela in (TABELA_F1_FATURAS, TABELA_F1_LANCAMENTOS):
+        if _tabela_existe(cursor, tabela):
+            cursor.execute(f"DELETE FROM {tabela} WHERE conta_id IN (SELECT id FROM contas WHERE {condicao})",
+                           parametros)
 
 
 def _apagar_complementos_de_series(cursor, condicao, parametros):
     """Sino 6.12 (v11): apaga parcelamento e marca de série variável das séries
     filtradas por `condicao` (sobre `series_recorrencia`), antes de apagar as
     séries, na mesma transação."""
-    for tabela in (TABELA_PARCELAMENTOS, TABELA_SERIES_VARIAVEIS):
+    for tabela in (TABELA_PARCELAMENTOS, TABELA_SERIES_VARIAVEIS, TABELA_F1_LANCAMENTOS_SERIES):
         if _tabela_existe(cursor, tabela):
             cursor.execute(
                 f"DELETE FROM {tabela} WHERE serie_id IN (SELECT id FROM series_recorrencia WHERE {condicao})",
@@ -461,6 +470,7 @@ def _criar_tabelas_v6(cursor, banco_novo):
         _criar_tabela_aceites(cursor)
         _criar_tabela_pagamentos(cursor)
         _criar_tabelas_v11(cursor)
+        _criar_tabelas_v12(cursor)
         cursor.execute(f"PRAGMA user_version = {VERSAO_SCHEMA_ATUAL};")
 
 
@@ -872,7 +882,8 @@ COLUNAS_ACEITES = (
 # registros continua sendo a quitação de sempre).
 VERSAO_SCHEMA_V10 = 10
 VERSAO_SCHEMA_V11 = 11  # Sino 6.12: parcelamentos, séries variáveis e valores pendentes
-VERSAO_SCHEMA_ATUAL = VERSAO_SCHEMA_V11
+VERSAO_SCHEMA_V12 = 12  # F1: Supercontas (F1-01; Comprovantes passam à v13 ou posterior)
+VERSAO_SCHEMA_ATUAL = VERSAO_SCHEMA_V12
 TABELA_PAGAMENTOS = "pp_pagamentos"
 TIPOS_PAGAMENTO = ("parcial", "saldo", "integral")
 DDL_PAGAMENTOS = """
@@ -901,7 +912,7 @@ COLUNAS_PAGAMENTOS = (
 # user_version que esta versão do app sabe tratar: 0 (bancos anteriores ao
 # controle de versão, validados estruturalmente como v5), 6, 7, 8, 9 e 10.
 VERSOES_SUPORTADAS = (0, VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8, VERSAO_SCHEMA_V9,
-                      VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11)
+                      VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12)
 
 
 class ColisaoDeEmailError(RuntimeError):
@@ -1172,7 +1183,8 @@ def _verificar_schema_v6(cursor):
         all(resultado[f"{tabela}.{coluna}"] == "valida" for tabela, coluna, _, _ in COLUNAS_V6)
         and resultado["indice_email_ci"] == "valido"
         and resultado["user_version"] in (VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8,
-                                          VERSAO_SCHEMA_V9, VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11)
+                                          VERSAO_SCHEMA_V9, VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11,
+                                          VERSAO_SCHEMA_V12)
         and resultado["integridade"] == ["ok"]
         and not resultado["violacoes_fk"]
     )
@@ -1349,7 +1361,7 @@ class BancoNaoPreparadoError(RuntimeError):
             versoes_aceitas = (validacao.get("versao_esperada", VERSAO_SCHEMA_V7),)
         else:
             versoes_aceitas = (VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8, VERSAO_SCHEMA_V9,
-                               VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11)
+                               VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12)
         if validacao.get("user_version") not in versoes_aceitas:
             falhas.append("user_version")
         if v8 and validacao.get("tabela_autorizacoes") != "valida":
@@ -1589,7 +1601,7 @@ def validar_schema_atual(caminho_banco=None):
         raise FileNotFoundError(f"Banco não encontrado: {caminho_banco}")
     conexao = sqlite3.connect(caminho_banco)
     try:
-        return _verificar_schema_v11(conexao.cursor())
+        return _verificar_schema_v12(conexao.cursor())
     finally:
         conexao.close()
 
@@ -2395,6 +2407,329 @@ def migrar_schema_v11(caminho_banco=None):
     return {"executado": True, "backup": caminho_backup}
 
 
+# ------------------------------------------------------------------
+#  Schema v12 (F1 -- Supercontas; F1-01: a v12 é das Supercontas e os
+#  Comprovantes passam à v13 ou posterior). Migração ADITIVA, no padrão da
+#  v11: cinco tabelas novas, índices e gatilhos só delas (mais um gatilho em
+#  `contas` que impede uma fatura ou compra única de virar série). Nenhuma
+#  conta, série ou pagamento muda.
+#
+#  Exclusão explícita, como na v11 (sem ON DELETE CASCADE): quem exclui
+#  contas, séries, pagamentos, categorias ou usuários apaga antes os vínculos
+#  da F1, na mesma transação (`_apagar_complementos_*`, `_apagar_pagamentos`,
+#  `excluir_categoria`, `excluir_usuario`); a validação acusa órfãos.
+# ------------------------------------------------------------------
+TABELA_F1_SUPERCONTAS = "f1_supercontas"
+TABELA_F1_FATURAS = "f1_faturas"
+TABELA_F1_LANCAMENTOS = "f1_lancamentos"
+TABELA_F1_LANCAMENTOS_SERIES = "f1_lancamentos_series"
+TABELA_F1_PAGAMENTOS_DESCRICAO = "f1_pagamentos_descricao"
+MENSAGEM_F1_DOIS_NIVEIS = "F1: uma compra não pode virar superconta, nem uma fatura ser compra de outra."
+MENSAGEM_F1_SEM_RECORRENCIA = "F1: faturas e compras únicas não podem virar recorrentes."
+MENSAGEM_F1_FIXO = "F1: um lançamento ou fatura não muda de superconta."
+DDL_V12 = {
+    TABELA_F1_SUPERCONTAS: """
+CREATE TABLE f1_supercontas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+    nome TEXT NOT NULL,
+    dia_vencimento INTEGER NOT NULL CHECK (dia_vencimento BETWEEN 1 AND 31),
+    categoria_id INTEGER REFERENCES categorias(id),
+    descricao TEXT
+)
+""",
+    TABELA_F1_FATURAS: """
+CREATE TABLE f1_faturas (
+    conta_id INTEGER PRIMARY KEY REFERENCES contas(id),
+    superconta_id INTEGER NOT NULL REFERENCES f1_supercontas(id),
+    competencia TEXT NOT NULL,
+    total_informado REAL,
+    UNIQUE (superconta_id, competencia)
+)
+""",
+    TABELA_F1_LANCAMENTOS: """
+CREATE TABLE f1_lancamentos (
+    conta_id INTEGER PRIMARY KEY REFERENCES contas(id),
+    superconta_id INTEGER NOT NULL REFERENCES f1_supercontas(id),
+    nao_detalhado INTEGER NOT NULL DEFAULT 0 CHECK (nao_detalhado IN (0, 1)),
+    data_compra TEXT
+)
+""",
+    TABELA_F1_LANCAMENTOS_SERIES: """
+CREATE TABLE f1_lancamentos_series (
+    serie_id INTEGER PRIMARY KEY REFERENCES series_recorrencia(id),
+    superconta_id INTEGER NOT NULL REFERENCES f1_supercontas(id),
+    nao_detalhado INTEGER NOT NULL DEFAULT 0 CHECK (nao_detalhado IN (0, 1)),
+    data_compra TEXT
+)
+""",
+    TABELA_F1_PAGAMENTOS_DESCRICAO: """
+CREATE TABLE f1_pagamentos_descricao (
+    pagamento_id INTEGER PRIMARY KEY REFERENCES pp_pagamentos(id),
+    descricao TEXT NOT NULL CHECK (length(descricao) BETWEEN 1 AND 120)
+)
+""",
+}
+INDICES_V12 = {
+    TABELA_F1_FATURAS: ("f1_idx_faturas_superconta",
+                        "CREATE INDEX f1_idx_faturas_superconta ON f1_faturas(superconta_id)"),
+    TABELA_F1_LANCAMENTOS: ("f1_idx_lancamentos_superconta",
+                            "CREATE INDEX f1_idx_lancamentos_superconta ON f1_lancamentos(superconta_id)"),
+    TABELA_F1_LANCAMENTOS_SERIES: (
+        "f1_idx_lancamentos_series_superconta",
+        "CREATE INDEX f1_idx_lancamentos_series_superconta ON f1_lancamentos_series(superconta_id)"),
+}
+# Hierarquia de dois níveis e vínculos fixos, garantidos também no banco.
+GATILHOS_V12 = {
+    TABELA_F1_FATURAS: {
+        "f1_fatura_nao_e_compra": f"""
+CREATE TRIGGER f1_fatura_nao_e_compra BEFORE INSERT ON f1_faturas
+WHEN NEW.conta_id IN (SELECT conta_id FROM f1_lancamentos)
+  OR (SELECT serie_id FROM contas WHERE id = NEW.conta_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_DOIS_NIVEIS}'); END
+""",
+        "f1_fatura_fixa": f"""
+CREATE TRIGGER f1_fatura_fixa BEFORE UPDATE OF conta_id, superconta_id, competencia ON f1_faturas
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_FIXO}'); END
+""",
+    },
+    TABELA_F1_LANCAMENTOS: {
+        "f1_compra_nao_e_fatura": f"""
+CREATE TRIGGER f1_compra_nao_e_fatura BEFORE INSERT ON f1_lancamentos
+WHEN NEW.conta_id IN (SELECT conta_id FROM f1_faturas)
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_DOIS_NIVEIS}'); END
+""",
+        "f1_compra_unica_sem_serie": f"""
+CREATE TRIGGER f1_compra_unica_sem_serie BEFORE INSERT ON f1_lancamentos
+WHEN (SELECT serie_id FROM contas WHERE id = NEW.conta_id) IS NOT NULL
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_SEM_RECORRENCIA}'); END
+""",
+        "f1_compra_fixa": f"""
+CREATE TRIGGER f1_compra_fixa BEFORE UPDATE OF conta_id, superconta_id ON f1_lancamentos
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_FIXO}'); END
+""",
+    },
+    TABELA_F1_LANCAMENTOS_SERIES: {
+        "f1_serie_sem_fatura": f"""
+CREATE TRIGGER f1_serie_sem_fatura BEFORE INSERT ON f1_lancamentos_series
+WHEN EXISTS (SELECT 1 FROM contas c JOIN f1_faturas ff ON ff.conta_id = c.id WHERE c.serie_id = NEW.serie_id)
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_DOIS_NIVEIS}'); END
+""",
+        "f1_serie_fixa": f"""
+CREATE TRIGGER f1_serie_fixa BEFORE UPDATE OF serie_id, superconta_id ON f1_lancamentos_series
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_FIXO}'); END
+""",
+    },
+}
+# Único objeto da v12 sobre uma tabela que não é da F1 (tbl_name = contas).
+GATILHO_F1_CONTAS = "f1_sem_serie_em_fatura_ou_compra_unica"
+DDL_GATILHO_F1_CONTAS = f"""
+CREATE TRIGGER {GATILHO_F1_CONTAS} BEFORE UPDATE OF serie_id ON contas
+WHEN NEW.serie_id IS NOT NULL
+  AND (NEW.id IN (SELECT conta_id FROM f1_faturas) OR NEW.id IN (SELECT conta_id FROM f1_lancamentos))
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_SEM_RECORRENCIA}'); END
+"""
+OBJETOS_V12 = {}
+for _tabela, _ddl in DDL_V12.items():
+    OBJETOS_V12[_tabela] = {("table", _tabela): _ddl}
+    if _tabela in INDICES_V12:
+        _nome, _ddl_indice = INDICES_V12[_tabela]
+        OBJETOS_V12[_tabela][("index", _nome)] = _ddl_indice
+    for _nome, _ddl_gatilho in GATILHOS_V12.get(_tabela, {}).items():
+        OBJETOS_V12[_tabela][("trigger", _nome)] = _ddl_gatilho
+# UNIQUE (superconta_id, competencia) cria o índice automático do SQLite (sem SQL próprio).
+OBJETOS_V12[TABELA_F1_FATURAS][("index", "sqlite_autoindex_f1_faturas_1")] = ""
+CHAVES_V12 = {
+    TABELA_F1_SUPERCONTAS: [("usuarios", "usuario_id", "id"), ("categorias", "categoria_id", "id")],
+    TABELA_F1_FATURAS: [("contas", "conta_id", "id"), ("f1_supercontas", "superconta_id", "id")],
+    TABELA_F1_LANCAMENTOS: [("contas", "conta_id", "id"), ("f1_supercontas", "superconta_id", "id")],
+    TABELA_F1_LANCAMENTOS_SERIES: [("series_recorrencia", "serie_id", "id"),
+                                   ("f1_supercontas", "superconta_id", "id")],
+    TABELA_F1_PAGAMENTOS_DESCRICAO: [("pp_pagamentos", "pagamento_id", "id")],
+}
+
+
+class SchemaV12IncompativelError(RuntimeError):
+    def __init__(self, problemas):
+        self.problemas = problemas
+        super().__init__("Banco incompatível com a migração v12 (Supercontas): " + "; ".join(problemas))
+
+
+def _criar_tabelas_v12(cursor):
+    for tabela, ddl in DDL_V12.items():
+        cursor.execute(ddl)
+        if tabela in INDICES_V12:
+            cursor.execute(INDICES_V12[tabela][1])
+        for ddl_gatilho in GATILHOS_V12.get(tabela, {}).values():
+            cursor.execute(ddl_gatilho)
+    cursor.execute(DDL_GATILHO_F1_CONTAS)
+
+
+def _estado_tabela_v12(cursor, tabela):
+    """'ausente', 'valida' ou 'incompativel' (como `_estado_tabela_v11`)."""
+    cursor.execute("SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? OR name = ?", (tabela, tabela))
+    objetos = cursor.fetchall()
+    if not objetos:
+        return "ausente"
+    encontrados = {(tipo, nome): _normalizar_ddl(sql or "") for tipo, nome, sql in objetos}
+    esperados = {chave: _normalizar_ddl(ddl) for chave, ddl in OBJETOS_V12[tabela].items()}
+    if encontrados != esperados:
+        return "incompativel"
+    cursor.execute(f"PRAGMA foreign_key_list({tabela})")
+    if sorted(tuple(linha[2:5]) for linha in cursor.fetchall()) != sorted(CHAVES_V12[tabela]):
+        return "incompativel"
+    return "valida"
+
+
+def _estado_gatilho_f1_contas(cursor):
+    linha = cursor.execute("SELECT type, tbl_name, sql FROM sqlite_master WHERE name = ?",
+                           (GATILHO_F1_CONTAS,)).fetchone()
+    if linha is None:
+        return "ausente"
+    if (linha[0], linha[1]) != ("trigger", "contas") or _normalizar_ddl(linha[2] or "") != _normalizar_ddl(
+            DDL_GATILHO_F1_CONTAS):
+        return "incompativel"
+    return "valida"
+
+
+def _estados_v12(cursor):
+    estados = {tabela: _estado_tabela_v12(cursor, tabela) for tabela in DDL_V12}
+    estados[GATILHO_F1_CONTAS] = _estado_gatilho_f1_contas(cursor)
+    return estados
+
+
+def _dados_v12_invalidos(cursor):
+    """Linhas que contrariam as regras da v12 (referências inexistentes aparecem em
+    `PRAGMA foreign_key_check`): competência AAAA-MM; uma linha de `contas` é fatura OU
+    compra, de um único usuário (o da superconta); fatura e compra única sem série; série
+    de compra sem fatura; vínculos órfãos (conta, série ou pagamento inexistente)."""
+    consultas = (
+        """SELECT COUNT(*) FROM f1_faturas
+           WHERE typeof(competencia) != 'text' OR competencia NOT GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'
+              OR substr(competencia, 6, 2) NOT BETWEEN '01' AND '12'
+              OR (total_informado IS NOT NULL AND typeof(total_informado) NOT IN ('real', 'integer'))""",
+        """SELECT COUNT(*) FROM f1_faturas f LEFT JOIN contas c ON c.id = f.conta_id
+           LEFT JOIN f1_supercontas s ON s.id = f.superconta_id
+           WHERE c.id IS NULL OR s.id IS NULL OR c.serie_id IS NOT NULL OR c.usuario_id != s.usuario_id
+              OR f.conta_id IN (SELECT conta_id FROM f1_lancamentos)""",
+        """SELECT COUNT(*) FROM f1_lancamentos l LEFT JOIN contas c ON c.id = l.conta_id
+           LEFT JOIN f1_supercontas s ON s.id = l.superconta_id
+           WHERE c.id IS NULL OR s.id IS NULL OR c.serie_id IS NOT NULL OR c.usuario_id != s.usuario_id""",
+        """SELECT COUNT(*) FROM f1_lancamentos_series ls LEFT JOIN series_recorrencia sr ON sr.id = ls.serie_id
+           LEFT JOIN f1_supercontas s ON s.id = ls.superconta_id
+           WHERE sr.id IS NULL OR s.id IS NULL OR sr.usuario_id != s.usuario_id
+              OR EXISTS (SELECT 1 FROM contas c JOIN f1_faturas f ON f.conta_id = c.id WHERE c.serie_id = ls.serie_id)""",
+        f"""SELECT COUNT(*) FROM f1_pagamentos_descricao d LEFT JOIN {TABELA_PAGAMENTOS} p ON p.id = d.pagamento_id
+           WHERE p.id IS NULL OR typeof(d.descricao) != 'text'""",
+    )
+    return sum(cursor.execute(sql).fetchone()[0] for sql in consultas)
+
+
+def _verificar_schema_v12(cursor, versao_esperada=VERSAO_SCHEMA_V12):
+    """Checagens da v11 (com user_version `versao_esperada`) + as tabelas da v12
+    exatas (com índices e gatilhos), o gatilho em `contas` e os dados dentro das regras."""
+    resultado = _verificar_schema_v11(cursor, versao_esperada=versao_esperada)
+    resultado["tabelas_v12"] = _estados_v12(cursor)
+    validas = all(estado == "valida" for estado in resultado["tabelas_v12"].values())
+    consultaveis = validas and resultado["tabela_pagamentos"] == "valida"
+    resultado["dados_v12_invalidos"] = _dados_v12_invalidos(cursor) if consultaveis else None
+    resultado["ok"] = resultado["ok"] and validas and resultado["dados_v12_invalidos"] == 0
+    return resultado
+
+
+def _dados_v11(cursor):
+    """Dados v10 + as três tabelas da v11 (preservados pela migração v12)."""
+    dados = _dados_v10(cursor)
+    for tabela in DDL_V11:
+        cursor.execute(f"SELECT * FROM {tabela} ORDER BY 1")
+        dados[tabela] = cursor.fetchall()
+    return dados
+
+
+def migrar_schema_v12(caminho_banco=None):
+    """
+    Migração v11 -> v12 (F1, Supercontas). Aditiva: cria as cinco tabelas da F1, os
+    índices e os gatilhos delas. Nenhuma conta, série, parcelamento ou pagamento muda.
+
+    Mesmo roteiro da v11, tudo dentro de `BEGIN IMMEDIATE`. Antes de qualquer escrita e
+    sem backup:
+      * `user_version` não suportada (VersaoDeBancoNaoSuportadaError) ou anterior à 11
+        (SchemaV12IncompativelError -- a v11 vem antes);
+      * banco v12: as tabelas exatas e com dados válidos; senão SchemaV12IncompativelError.
+        Íntegro: {"executado": False, "motivo": "já migrado"};
+      * banco v11: qualquer objeto da v12 já existente (com qualquer definição) é recusado
+        -- inclusive tabelas `f1_*` de protótipos, sem reaproveitar nem apagar nada;
+      * banco v11 que não passa na própria validação: BancoNaoPreparadoError.
+    Depois: backup com integrity_check, criação, `user_version = 12`, validação (schema v12,
+    contagens e dados v11 idênticos) e COMMIT. Qualquer falha reverte tudo; o backup, se já
+    criado, permanece no disco. Retorna {"executado": True, "backup": caminho}.
+    """
+    caminho_banco = caminho_banco or NOME_DO_BANCO
+    if not os.path.exists(caminho_banco):
+        raise FileNotFoundError(f"Banco não encontrado: {caminho_banco}")
+
+    conexao = sqlite3.connect(caminho_banco)
+    caminho_backup = None
+    try:
+        conexao.isolation_level = None
+        cursor = conexao.cursor()
+        cursor.execute("BEGIN IMMEDIATE;")
+
+        versao = _exigir_versao_suportada(cursor)
+        if versao < VERSAO_SCHEMA_V11:
+            raise SchemaV12IncompativelError(
+                [f"user_version {versao}: o banco precisa passar pela migração v11 antes da v12"])
+        estados = _estados_v12(cursor)
+
+        if versao >= VERSAO_SCHEMA_V12:
+            problemas = [f"{nome} {estado}" for nome, estado in estados.items() if estado != "valida"]
+            if problemas:
+                raise SchemaV12IncompativelError([f"banco v{versao} com " + ", ".join(problemas)])
+            invalidos = _dados_v12_invalidos(cursor)
+            if invalidos:
+                raise SchemaV12IncompativelError([f"{invalidos} registro(s) da v12 fora das regras"])
+            verificacao = _verificar_schema_v12(cursor, versao_esperada=versao)
+            if not verificacao["ok"]:
+                raise BancoNaoPreparadoError(verificacao)
+            cursor.execute("ROLLBACK;")
+            return {"executado": False, "motivo": "já migrado", "backup": None}
+
+        existentes = [nome for nome, estado in estados.items() if estado != "ausente"]
+        outros = cursor.execute(
+            "SELECT name FROM sqlite_master WHERE name LIKE 'f1\\_%' ESCAPE '\\' ORDER BY name").fetchall()
+        existentes += [nome for (nome,) in outros if nome not in existentes]
+        if existentes:
+            raise SchemaV12IncompativelError([f"banco v{versao} já tem {', '.join(existentes)}"])
+        validacao_v11 = _verificar_schema_v11(cursor)
+        if not validacao_v11["ok"]:
+            raise BancoNaoPreparadoError(validacao_v11)
+
+        caminho_backup = criar_backup(caminho_banco, rotulo="v12")
+        if not _verificar_integridade_backup(caminho_backup):
+            raise RuntimeError(
+                f"Backup pré-migração v12 falhou no integrity_check ({caminho_backup}); migração abortada.")
+
+        contagens_antes = _contagens(cursor)
+        dados_antes = _dados_v11(cursor)
+
+        _criar_tabelas_v12(cursor)
+        cursor.execute(f"PRAGMA user_version = {VERSAO_SCHEMA_V12};")
+
+        verificacao = _verificar_schema_v12(cursor)
+        if (not verificacao["ok"] or _contagens(cursor) != contagens_antes
+                or _dados_v11(cursor) != dados_antes):
+            raise RuntimeError("Validação pós-migração v12 falhou; alterações revertidas.")
+
+        cursor.execute("COMMIT;")
+    except BaseException:
+        _reverter_transacao(conexao)
+        raise
+    finally:
+        conexao.close()
+
+    return {"executado": True, "backup": caminho_backup}
+
+
 def _banco_existente_vazio(caminho_banco):
     """
     Só leitura. Recusa `user_version` não suportada (VersaoDeBancoNaoSuportadaError)
@@ -2441,12 +2776,13 @@ def preparar_banco():
     """
     caminho_banco = NOME_DO_BANCO
     migracao_v6 = migracao_v7 = migracao_v8 = migracao_v9 = migracao_v10 = migracao_v11 = None
+    migracao_v12 = None
     if not os.path.exists(caminho_banco) or _banco_existente_vazio(caminho_banco):
         criar_tabelas()
         situacao = "criado"
     elif validar_schema_atual(caminho_banco)["ok"]:
         return {"situacao": "atual", "migracao": None, "migracao_v7": None, "migracao_v8": None,
-                "migracao_v9": None, "migracao_v10": None, "migracao_v11": None}
+                "migracao_v9": None, "migracao_v10": None, "migracao_v11": None, "migracao_v12": None}
     else:
         if not validar_migracao_v6(caminho_banco)["ok"]:
             migracao_v6 = migrar_schema_v6(caminho_banco)
@@ -2455,8 +2791,10 @@ def preparar_banco():
         migracao_v9 = migrar_schema_v9(caminho_banco)
         migracao_v10 = migrar_schema_v10(caminho_banco)
         migracao_v11 = migrar_schema_v11(caminho_banco)
+        migracao_v12 = migrar_schema_v12(caminho_banco)
         executou = any(m is not None and m["executado"]
-                       for m in (migracao_v6, migracao_v7, migracao_v8, migracao_v9, migracao_v10, migracao_v11))
+                       for m in (migracao_v6, migracao_v7, migracao_v8, migracao_v9, migracao_v10, migracao_v11,
+                                migracao_v12))
         situacao = "migrado" if executou else "atual"
 
     validacao = validar_schema_atual(caminho_banco)
@@ -2464,7 +2802,7 @@ def preparar_banco():
         raise BancoNaoPreparadoError(validacao)
     return {"situacao": situacao, "migracao": migracao_v6, "migracao_v7": migracao_v7,
             "migracao_v8": migracao_v8, "migracao_v9": migracao_v9, "migracao_v10": migracao_v10,
-            "migracao_v11": migracao_v11}
+            "migracao_v11": migracao_v11, "migracao_v12": migracao_v12}
 
 
 # RNF05: PBKDF2-HMAC-SHA256 (stdlib, sem dependência nova) com salt aleatório
@@ -3384,6 +3722,8 @@ def excluir_usuario(pendencia):
         # Sino 6.12 (v11): complementos das contas e séries do usuário, antes delas.
         _apagar_complementos_de_contas(cursor, "usuario_id = ?", (pendencia.usuario_id,))
         _apagar_complementos_de_series(cursor, "usuario_id = ?", (pendencia.usuario_id,))
+        if _tabela_existe(cursor, TABELA_F1_SUPERCONTAS):  # F1 (v12): depois dos vínculos, antes das categorias
+            cursor.execute("DELETE FROM f1_supercontas WHERE usuario_id = ?", (pendencia.usuario_id,))
         removidos = {}
         for tabela, chave in _TABELAS_DO_USUARIO:
             cursor.execute(f"DELETE FROM {tabela} WHERE usuario_id = ?", (pendencia.usuario_id,))
@@ -4346,18 +4686,61 @@ def _transformar_em_recorrente_no_cursor(cursor, conta_id, frequencia, data_term
     return serie_id, ids_novos
 
 
+# ------------------------------------------------------------------
+#  F1 (v12): nas listas e totais, as COMPRAS de uma superconta (únicas e de
+#  séries) não aparecem sozinhas -- aparece a fatura, uma linha de `contas` por
+#  superconta e competência. Sem superconta nenhuma, os filtros não tiram nada.
+# ------------------------------------------------------------------
+COR_F1_NAO_DETALHADO = "#546E7A"  # fatia "<superconta> (sem detalhamento)" do Gráfico
+
+
+def _f1_sql(cursor, coluna_id="contas.id"):
+    """
+    (filtro, marca) para consultas sobre `contas`. `filtro` tira as compras das
+    supercontas; `marca` vale 0 (conta comum), 1 (fatura com total informado), 2
+    (fatura estimada) ou 3 (fatura com compras acima do total informado). Sem as
+    tabelas da F1 (banco anterior à v12): ("", "0").
+    """
+    if not _tabela_existe(cursor, TABELA_F1_FATURAS):
+        return "", "0"
+    serie = "serie_id" if coluna_id == "contas.id" else coluna_id.replace(".id", ".serie_id")
+    return (f" AND {coluna_id} NOT IN (SELECT conta_id FROM f1_lancamentos)"
+            f" AND ({serie} IS NULL OR {serie} NOT IN (SELECT serie_id FROM f1_lancamentos_series))",
+            "COALESCE((SELECT CASE WHEN f1f.total_informado IS NULL THEN 2 "
+            "WHEN ROUND((SELECT COALESCE(SUM(c2.valor), 0) FROM contas c2 "
+            "LEFT JOIN f1_lancamentos l2 ON l2.conta_id = c2.id "
+            "LEFT JOIN f1_lancamentos_series s2 ON s2.serie_id = c2.serie_id "
+            "WHERE COALESCE(l2.superconta_id, s2.superconta_id) = f1f.superconta_id "
+            "AND substr(c2.data_vencimento, 1, 7) = f1f.competencia) * 100) > ROUND(f1f.total_informado * 100) "
+            "THEN 3 ELSE 1 END "
+            f"FROM f1_faturas f1f WHERE f1f.conta_id = {coluna_id}), 0)")
+
+
+
+def _f1_sem_valor_a_pagar(cursor):
+    """F1-10: filtro que tira de "próximas" e "em atraso" as faturas sem valor a pagar (total 0)."""
+    if not _tabela_existe(cursor, TABELA_F1_FATURAS):
+        return ""
+    return " AND NOT (id IN (SELECT conta_id FROM f1_faturas) AND ROUND(valor * 100) = 0)"
+
+
+def _f1_marcas(marca):
+    return {"superconta": marca > 0, "estimativa": marca == 2, "conciliacao_pendente": marca == 3}
+
+
 def listar_contas(usuario_id, ano_mes=None):
     conexao = conectar()
     cursor = conexao.cursor()
     total_pago = _sql_total_pago_centavos(cursor)
     pendente = _sql_eh_pendente(cursor)  # Sino 6.12 (Etapa 8): valor pendente (R8)
+    filtro_f1, marca_f1 = _f1_sql(cursor)
 
     if ano_mes:
         cursor.execute(
             f"""
             SELECT id, nome, valor, data_vencimento, status, categoria_id,
-                   serie_id, data_pagamento, editado_individualmente, descricao, {total_pago}, {pendente}
-            FROM contas WHERE usuario_id = ? AND data_vencimento LIKE ?
+                   serie_id, data_pagamento, editado_individualmente, descricao, {total_pago}, {pendente}, {marca_f1}
+            FROM contas WHERE usuario_id = ? AND data_vencimento LIKE ?{filtro_f1}
             ORDER BY data_vencimento, posicao, id
             """,
             (usuario_id, f"{ano_mes}%"),
@@ -4366,8 +4749,8 @@ def listar_contas(usuario_id, ano_mes=None):
         cursor.execute(
             f"""
             SELECT id, nome, valor, data_vencimento, status, categoria_id,
-                   serie_id, data_pagamento, editado_individualmente, descricao, {total_pago}, {pendente}
-            FROM contas WHERE usuario_id = ?
+                   serie_id, data_pagamento, editado_individualmente, descricao, {total_pago}, {pendente}, {marca_f1}
+            FROM contas WHERE usuario_id = ?{filtro_f1}
             ORDER BY data_vencimento, posicao, id
             """,
             (usuario_id,),
@@ -4387,7 +4770,7 @@ def listar_contas(usuario_id, ano_mes=None):
             "status": status, "categoria_id": l[5], "serie_id": l[6],
             "data_pagamento": l[7], "editado_individualmente": l[8],
             "descricao": l[9], **_situacao_do_pagamento(l[4], l[2], l[10]),
-            "valor_pendente": bool(l[11]),
+            "valor_pendente": bool(l[11]), **_f1_marcas(l[12]),
         })
     return contas
 
@@ -4412,14 +4795,15 @@ def listar_contas_proximas(usuario_id, dias=7):
 
     hoje = date.today()
     limite = hoje + timedelta(days=dias)
+    filtro_f1, marca_f1 = _f1_sql(cursor)
 
     cursor.execute(
         f"""
         SELECT id, nome, valor, data_vencimento, status, categoria_id, serie_id, descricao,
-               {_sql_total_pago_centavos(cursor)}, {_sql_eh_pendente(cursor)}
+               {_sql_total_pago_centavos(cursor)}, {_sql_eh_pendente(cursor)}, {marca_f1}
         FROM contas
         WHERE usuario_id = ? AND status = 'pendente'
-              AND data_vencimento BETWEEN ? AND ?
+              AND data_vencimento BETWEEN ? AND ?{filtro_f1}{_f1_sem_valor_a_pagar(cursor)}
         ORDER BY data_vencimento
         """,
         (usuario_id, hoje.isoformat(), limite.isoformat()),
@@ -4430,7 +4814,7 @@ def listar_contas_proximas(usuario_id, dias=7):
     return [
         {"id": l[0], "nome": l[1], "valor": l[2], "data_vencimento": l[3],
          "status": l[4], "categoria_id": l[5], "serie_id": l[6], "descricao": l[7],
-         **_situacao_do_pagamento(l[4], l[2], l[8]), "valor_pendente": bool(l[9])}
+         **_situacao_do_pagamento(l[4], l[2], l[8]), "valor_pendente": bool(l[9]), **_f1_marcas(l[10])}
         for l in linhas
     ]
 
@@ -4441,13 +4825,14 @@ def listar_contas_atrasadas(usuario_id):
     cursor = conexao.cursor()
 
     hoje = date.today().isoformat()
+    filtro_f1, marca_f1 = _f1_sql(cursor)
 
     cursor.execute(
         f"""
         SELECT id, nome, valor, data_vencimento, categoria_id, serie_id, descricao,
-               {_sql_total_pago_centavos(cursor)}, {_sql_eh_pendente(cursor)}
+               {_sql_total_pago_centavos(cursor)}, {_sql_eh_pendente(cursor)}, {marca_f1}
         FROM contas
-        WHERE usuario_id = ? AND status = 'pendente' AND data_vencimento < ?
+        WHERE usuario_id = ? AND status = 'pendente' AND data_vencimento < ?{filtro_f1}{_f1_sem_valor_a_pagar(cursor)}
         ORDER BY data_vencimento
         """,
         (usuario_id, hoje),
@@ -4458,7 +4843,7 @@ def listar_contas_atrasadas(usuario_id):
     return [
         {"id": l[0], "nome": l[1], "valor": l[2], "data_vencimento": l[3],
          "status": "atrasado", "categoria_id": l[4], "serie_id": l[5], "descricao": l[6],
-         **_situacao_do_pagamento("pendente", l[2], l[7]), "valor_pendente": bool(l[8])}
+         **_situacao_do_pagamento("pendente", l[2], l[7]), "valor_pendente": bool(l[8]), **_f1_marcas(l[9])}
         for l in linhas
     ]
 
@@ -4484,11 +4869,12 @@ def resumo_do_periodo(usuario_id, inicio, fim):
         # o total (despesas) nunca é reduzido por eles.
         parcial = _sql_total_pago_centavos(conexao.cursor())
         soma = _sql_soma_conhecida(conexao.cursor())  # Sino 6.12: só valores conhecidos
+        filtro_f1, _ = _f1_sql(conexao.cursor())
         total, pago = conexao.execute(
             f"""
             SELECT COALESCE({soma}, 0),
                    COALESCE(SUM(CASE WHEN status = 'pago' THEN valor ELSE {parcial} / 100.0 END), 0)
-            FROM contas WHERE usuario_id = ? AND data_vencimento BETWEEN ? AND ?
+            FROM contas WHERE usuario_id = ? AND data_vencimento BETWEEN ? AND ?{filtro_f1}
             """,
             (usuario_id, inicio, fim),
         ).fetchone()
@@ -4505,7 +4891,7 @@ def totais_por_mes(usuario_id, primeiro_ano_mes, ultimo_ano_mes):
             conexao.cursor(),
             f"""
             SELECT substr(data_vencimento, 1, 7), {_sql_soma_conhecida(conexao.cursor())} FROM contas
-            WHERE usuario_id = ? AND substr(data_vencimento, 1, 7) BETWEEN ? AND ?
+            WHERE usuario_id = ? AND substr(data_vencimento, 1, 7) BETWEEN ? AND ?{_f1_sql(conexao.cursor())[0]}
             GROUP BY 1
             """,
             (usuario_id, primeiro_ano_mes, ultimo_ano_mes),
@@ -4522,7 +4908,7 @@ def totais_por_ano(usuario_id):
         linhas = _somas(
             conexao.cursor(),
             f"SELECT substr(data_vencimento, 1, 4), {_sql_soma_conhecida(conexao.cursor())} FROM contas "
-            "WHERE usuario_id = ? GROUP BY 1 ORDER BY 1",
+            f"WHERE usuario_id = ?{_f1_sql(conexao.cursor())[0]} GROUP BY 1 ORDER BY 1",
             (usuario_id,),
         )
     finally:
@@ -4556,26 +4942,90 @@ def gastos_por_categoria(usuario_id, inicio, fim):
     no período, pela categoria de cada ocorrência (5.28). Contas sem
     categoria formam o item com `categoria_id` None ("Sem categoria", 5.25).
     Sem ordenação de apresentação (feita na interface).
+
+    F1 (v12): a fatura de uma superconta não entra pela própria linha. Entram as
+    compras detalhadas, pelas categorias delas (mês da fatura; sem categoria
+    própria, pela categoria da superconta -- herança dinâmica; superconta também
+    sem categoria: "Sem categoria"), e o restante de cada fatura (total em vigor -
+    compras detalhadas) soma na CATEGORIA DA SUPERCONTA (alternativa b). Superconta
+    sem categoria: o restante forma "<superconta> (sem detalhamento)", com
+    `categoria_id` "f1-superconta-<id>". Valores pendentes contam 0 (F1-04). A soma
+    é igual ao total do período, exceto numa fatura com compras acima do total
+    informado, em que as compras aparecem pelo valor real e o total não sobe sozinho.
     """
     conexao = conectar()
     try:
+        cursor = conexao.cursor()
+        f1 = _tabela_existe(cursor, TABELA_F1_FATURAS)
+        soma = _sql_soma_conhecida(cursor, "c.valor", "c.id")
+        filtro = (
+            " AND c.id NOT IN (SELECT conta_id FROM f1_faturas)"
+            " AND c.id NOT IN (SELECT conta_id FROM f1_lancamentos WHERE nao_detalhado = 1)"
+            " AND (c.serie_id IS NULL OR c.serie_id NOT IN"
+            " (SELECT serie_id FROM f1_lancamentos_series WHERE nao_detalhado = 1))"
+        ) if f1 else ""
+        categoria = "COALESCE(c.categoria_id, s.categoria_id)" if f1 else "c.categoria_id"
+        juncoes = (
+            " LEFT JOIN f1_lancamentos l ON l.conta_id = c.id"
+            " LEFT JOIN f1_lancamentos_series ls ON ls.serie_id = c.serie_id"
+            " LEFT JOIN f1_supercontas s ON s.id = COALESCE(l.superconta_id, ls.superconta_id)"
+        ) if f1 else ""
         linhas = _somas(
-            conexao.cursor(),
+            cursor,
             f"""
-            SELECT c.categoria_id, cat.nome, cat.icone, cat.cor, {_sql_soma_conhecida(conexao.cursor(), "c.valor", "c.id")}
-            FROM contas c LEFT JOIN categorias cat ON cat.id = c.categoria_id
-            WHERE c.usuario_id = ? AND c.data_vencimento BETWEEN ? AND ?
-            GROUP BY c.categoria_id
+            SELECT {categoria}, cat.nome, cat.icone, cat.cor, {soma}
+            FROM contas c{juncoes} LEFT JOIN categorias cat ON cat.id = {categoria}
+            WHERE c.usuario_id = ? AND c.data_vencimento BETWEEN ? AND ?{filtro}
+            GROUP BY {categoria}
             """,
             (usuario_id, inicio, fim),
         )
+        faturas = _somas(
+            cursor,
+            """
+            SELECT ff.superconta_id, s.nome, ff.competencia, fc.valor, s.categoria_id, cat.nome, cat.icone, cat.cor
+            FROM f1_faturas ff JOIN contas fc ON fc.id = ff.conta_id JOIN f1_supercontas s ON s.id = ff.superconta_id
+                 LEFT JOIN categorias cat ON cat.id = s.categoria_id
+            WHERE fc.usuario_id = ? AND fc.data_vencimento BETWEEN ? AND ?
+            """,
+            (usuario_id, inicio, fim),
+        ) if f1 else []
+        detalhados = {(sc, comp): total for sc, comp, total in _somas(
+            cursor,
+            f"""
+            SELECT COALESCE(l.superconta_id, ls.superconta_id), substr(c.data_vencimento, 1, 7), {soma}
+            FROM contas c LEFT JOIN f1_lancamentos l ON l.conta_id = c.id
+                 LEFT JOIN f1_lancamentos_series ls ON ls.serie_id = c.serie_id
+            WHERE c.usuario_id = ? AND c.data_vencimento BETWEEN ? AND ?
+                  AND COALESCE(l.nao_detalhado, ls.nao_detalhado) = 0
+            GROUP BY 1, 2
+            """,
+            (usuario_id, inicio, fim),
+        )} if f1 else {}
     finally:
         conexao.close()
-    return [
+    itens = [
         {"categoria_id": categoria_id, "nome": nome if categoria_id is not None else "Sem categoria",
          "icone": icone, "cor": cor, "total": round(total, 2)}
         for categoria_id, nome, icone, cor, total in linhas
     ]
+    por_categoria = {item["categoria_id"]: item for item in itens}
+    for superconta_id, nome, competencia, total, categoria_id, nome_cat, icone_cat, cor_cat in faturas:
+        restante = round(total - detalhados.get((superconta_id, competencia), 0), 2)
+        if restante <= 0:
+            continue
+        if categoria_id is not None:
+            chave, novo = categoria_id, {"categoria_id": categoria_id, "nome": nome_cat, "icone": icone_cat,
+                                         "cor": cor_cat, "total": 0}
+        else:
+            chave = f"f1-superconta-{superconta_id}"
+            novo = {"categoria_id": chave, "nome": f"{nome} (sem detalhamento)", "icone": "➕",
+                    "cor": COR_F1_NAO_DETALHADO, "total": 0}
+        item = por_categoria.setdefault(chave, novo)
+        if item is novo:
+            itens.append(item)
+        item["total"] = round(item["total"] + restante, 2)
+    return itens
 
 
 def obter_parcela(serie_id, conta_id):
@@ -5409,13 +5859,14 @@ def serie_esta_ativa(serie_id):
     return linha is not None and linha[0] == 1
 
 
-def marcar_conta_como_paga(conta_id, data_pagamento=None):
+def marcar_conta_como_paga(conta_id, data_pagamento=None, apos_inserir=None):
     """
     Marca a ocorrência como paga (RF06/RF24/5.10). Se `data_pagamento` não
     for informada, usa a data atual. Rejeita data de pagamento futura --
     nada é alterado e a função retorna False. Afeta somente esta
     ocorrência: nunca outras da mesma série (5.9/5.1). Retorna True quando
-    a alteração é aplicada.
+    a alteração é aplicada. `apos_inserir(cursor, pagamento_id)` (F1, opcional): roda
+    na MESMA transação, logo depois do registro do saldo; se falhar, nada é gravado.
     """
     data_pagamento = data_pagamento or date.today().isoformat()
     if data_pagamento > date.today().isoformat():
@@ -5454,6 +5905,8 @@ def marcar_conta_como_paga(conta_id, data_pagamento=None):
                 (conta_id, saldo, data_pagamento, "integral" if pago_centavos == 0 else "saldo",
                  datetime.now().isoformat(timespec="seconds")),
             )
+            if apos_inserir is not None:
+                apos_inserir(cursor, cursor.lastrowid)
         cursor.execute(
             "UPDATE contas SET status = 'pago', data_pagamento = ? WHERE id = ?",
             (data_pagamento, conta_id),
@@ -6276,6 +6729,8 @@ def excluir_categoria(usuario_id, categoria_id):
             cursor.execute("BEGIN;")
             cursor.execute("UPDATE contas SET categoria_id = NULL WHERE categoria_id = ?", (categoria_id,))
             cursor.execute("UPDATE series_recorrencia SET categoria_id = NULL WHERE categoria_id = ?", (categoria_id,))
+            if _tabela_existe(cursor, TABELA_F1_SUPERCONTAS):  # F1 (v12): superconta fica sem categoria
+                cursor.execute("UPDATE f1_supercontas SET categoria_id = NULL WHERE categoria_id = ?", (categoria_id,))
             cursor.execute("DELETE FROM categorias WHERE id = ?", (categoria_id,))
             cursor.execute("COMMIT;")
         except Exception:
