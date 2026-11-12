@@ -166,7 +166,7 @@ class TestObservacao02Categoria(Base):
             with self.subTest(modo=modo):
                 pagina = self.abrir()
                 self.abrir_formulario(pagina, modo)
-                self.assertTrue(self.por_data(pagina, "f1_linha_nota_categoria").visible)  # herança à vista
+                self.assertIsNotNone(self.por_data(pagina, "f1_info_categoria"))  # Etapa 1B: herança no "i"
                 seletor = self.por_data(pagina, "f1_categoria_compra")
                 self.escolher(pagina, seletor, main.SENTINELA_NOVA_CATEGORIA)
                 self.assertEqual(seletor.value, "")  # a seleção anterior volta enquanto o diálogo está aberto
@@ -180,7 +180,6 @@ class TestObservacao02Categoria(Base):
                 self.assertEqual(seletor.value, str(criada["id"]))
                 self.assertIn(str(criada["id"]), [o.key for o in seletor.options])
                 self.assertEqual(seletor.options[-1].key, main.SENTINELA_NOVA_CATEGORIA)
-                self.assertFalse(self.por_data(pagina, "f1_linha_nota_categoria").visible)
                 self.campo(pagina, "Nome da compra").value = "Passagem"
                 self.digitar(pagina, self.por_data(pagina, "f1_valor_compra"), "50,00")
                 self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
@@ -193,7 +192,7 @@ class TestObservacao02Categoria(Base):
     def test_sem_categoria_propria_continua_herdando_da_superconta(self):
         pagina = self.abrir()
         self.abrir_formulario(pagina)
-        nota = " ".join(self.textos(pagina, self.por_data(pagina, "f1_linha_nota_categoria")))
+        nota = self.por_data(pagina, "f1_info_categoria").tooltip  # Etapa 1B: no "i"
         self.assertIn("Cartão de crédito", nota)
         self.campo(pagina, "Nome da compra").value = "Livro"
         self.digitar(pagina, self.por_data(pagina, "f1_valor_compra"), "30,00")
@@ -291,7 +290,10 @@ class TestObservacao06Organizacao(Base):
         self.digitar(pagina, self.por_data(pagina, "f1_valor_compra"), "10,00")
         dados = [getattr(c, "data", None) for c in self.grade(pagina).controls]
         self.assertEqual(dados[-2:], ["f1_efeito_na_fatura", "f1_previa_parcelas"])
-        self.assertIn("A data da compra é só informativa", self.por_data(pagina, "f1_primeira_fatura").helper)
+        # Etapa 1B (Observação 08): a regra fica no "i" do campo da fatura; nenhum texto de ajuda embaixo.
+        info = self.por_data(pagina, "f1_primeira_fatura").suffix_icon.controls[0]
+        self.assertIn("A data da compra é só informativa", info.tooltip)
+        self.assertIsNone(self.por_data(pagina, "f1_primeira_fatura").helper)
         self.assertIsNone(self.por_data(pagina, "f1_data_da_compra").helper)
 
     def test_janela_estreita_empilha_e_ajusta_ao_redimensionar(self):

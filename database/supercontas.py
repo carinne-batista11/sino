@@ -186,6 +186,24 @@ class ExclusaoPendenteDeAutorizacaoError(SupercontaError):
                          "decisão (pendente de autorização). Nada foi excluído.")
 
 
+class DataDaCompraFuturaError(SupercontaError):
+    """Etapa 1B (Observação 10): a data da compra (informativa) não pode ser posterior a hoje.
+    Não se compara com o mês da fatura: uma compra de outubro pode entrar na fatura de novembro."""
+
+    def __init__(self, hoje):
+        super().__init__(f"A data da compra não pode ser posterior a hoje ({hoje.strftime('%d/%m/%Y')}).")
+        self.hoje = hoje
+
+
+def _validar_data_da_compra(data_iso):
+    """Data da compra: vazia, ou uma data válida até hoje (data local do aplicativo)."""
+    _validar_data(data_iso, "Informe uma data da compra válida ou deixe em branco.")
+    if data_iso is not None:
+        hoje = date.today()
+        if date.fromisoformat(data_iso) > hoje:
+            raise DataDaCompraFuturaError(hoje)
+
+
 class BancoDoPrototipoAnteriorError(RuntimeError):
     """Banco sem as tabelas da v12 (anterior à migração das Supercontas)."""
 
@@ -1384,7 +1402,7 @@ def criar_lancamento(superconta_id, nome, valor, tipo, primeira_competencia, cat
         raise ValorInvalidoError("Só o detalhamento sem acréscimo exige caber no valor não detalhado.")
     valor, valores_parcelas, termino = _validar_compra(valor, tipo, primeira_competencia, parcelas, termino,
                                                        variavel)
-    _validar_data(data_compra, "Informe uma data da compra válida ou deixe em branco.")
+    _validar_data_da_compra(data_compra)
     descricao = limites.normalizar_descricao(descricao)
     db._validar_textos_conta(nome, descricao)
     if nao_detalhado:
@@ -1553,7 +1571,10 @@ def editar_lancamento(conta_id, escopo, nome, valor, categoria_id=None, descrica
     parcelada = lancamento["tipo"] == "parcelada"
     novo_total = parcelada and valor is not None and _centavos(valor) != _centavos(lancamento["valor_total"])
     if data_compra is not _NAO_ALTERAR:
-        _validar_data(data_compra, "Informe uma data da compra válida ou deixe em branco.")
+        if data_compra == lancamento["data_compra"]:
+            data_compra = _NAO_ALTERAR  # a mesma data: nada a validar nem a gravar (registros antigos ficam)
+        else:
+            _validar_data_da_compra(data_compra)  # Etapa 1B: só a data NOVA é conferida com hoje
     descricao = limites.normalizar_descricao(descricao)
     db._validar_textos_conta(nome, descricao)
     campos = {"nome": nome}

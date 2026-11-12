@@ -561,7 +561,7 @@ class TestDescricaoDoPagamentoNaTela(TesteTelasSimplificacao):
         self.clicar(pagina, self.por_data(pagina, "f1_pagamento_parcial"))
         campo = self.campo_descricao(pagina)
         self.assertEqual(campo.label, "Descrição (opcional)")
-        self.assertEqual(campo.counter, "0/30")
+        self.assertEqual((campo.counter, campo.suffix_icon.content.value), (None, "0/30"))  # Etapa 1B: dentro
         valor = next(c for c, _ in percorrer_com_fundo(self.dialogo(pagina), "#000000")
                      if isinstance(c, ft.TextField) and c.label == "Valor a pagar")
         valor.value = "300,00"
@@ -570,7 +570,7 @@ class TestDescricaoDoPagamentoNaTela(TesteTelasSimplificacao):
         self.assertIn("A descrição pode ter no máximo 30 caracteres (atual: 31).", self.textos(pagina, self.dialogo(pagina)))
         self.assertEqual(self.registros_de_pagamento(), 0)
         self.digitar(pagina, campo, "Compra de supermercado")
-        self.assertEqual(campo.counter, "22/30")
+        self.assertEqual(campo.suffix_icon.content.value, "22/30")
         self.clicar(pagina, self.botao_no_dialogo(pagina, "Registrar pagamento"))
         self.fechar_dialogos(pagina)
         situacao = supercontas.situacao_da_fatura(self.sc, "2026-09")
@@ -587,7 +587,7 @@ class TestDescricaoDoPagamentoNaTela(TesteTelasSimplificacao):
         self.clicar(pagina, self.por_data(pagina, "f1_pagamento_parcial"))
         campo = self.campo_descricao(pagina)
         self.digitar(pagina, campo, "B" * 30)
-        self.assertEqual(campo.counter, "30/30")
+        self.assertEqual(campo.suffix_icon.content.value, "30/30")  # Etapa 1B: dentro do campo
         self.digitar(pagina, campo, "B" * 31)
         self.assertEqual(campo.value, "B" * 30)  # recusado inteiro, como nos outros campos do Sino
         self.assertEqual(campo.helper, "Limite atingido")

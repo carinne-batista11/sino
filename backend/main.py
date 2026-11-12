@@ -1812,7 +1812,17 @@ def main(page: ft.Page):
             estilo["prefix_icon"] = ft.Icon(icone, size=20, color=cores.texto_secundario)
         return estilo
 
-    def ligar_contador_interno(campo, chave, limite, data, ao_mudar=None):
+    def botao_informacao(mensagem, nome, data, data_informacao="informacao_nova_conta"):
+        """Etapa 1B (Observação 08): o "i" de um campo, no padrão da Nova conta -- botão de ícone com
+        nome acessível (leitor de tela e teclado: Tab + Enter/Espaço), tooltip com o texto e, ao
+        tocar, o texto num aviso curto. Não muda o valor nem abre o seletor do campo."""
+        return ft.IconButton(
+            icon=icone_com_nome(ft.Icons.INFO_OUTLINE, nome, cores.texto_secundario, 20), icon_size=20,
+            icon_color=cores.texto_secundario, tooltip=mensagem, data=data,
+            on_click=lambda e: mostrar_informacao_curta(mensagem, data_informacao),
+        )
+
+    def ligar_contador_interno(campo, chave, limite, data, ao_mudar=None, extras=()):
         """Contador dentro do campo, à direita, na linha do conteúdo (suffix_icon fica sempre visível
         e o texto nunca passa por baixo dele). Limite, recusa, "Limite atingido" e som continuam os
         de `LimiteDoCampo`; só o contador de baixo (que reservava uma linha) fica desligado.
@@ -1822,8 +1832,12 @@ def main(page: ft.Page):
         # Container ocupar a largura toda e espremer o texto; com ela, o contador fica centrado na
         # altura do campo, à direita, e o texto quebra antes dele.
         largura = 8 * len(f"{limite}/{limite}") + 16
-        campo.suffix_icon = ft.Container(content=contador, width=largura, padding=ft.Padding(0, 0, 12, 0),
-                                         alignment=ft.Alignment.CENTER_RIGHT)
+        caixa = ft.Container(content=contador, width=largura, padding=ft.Padding(0, 0, 12, 0),
+                             alignment=ft.Alignment.CENTER_RIGHT)
+        # `extras` (Etapa 1B): botões que já ficavam no fim do campo (o lápis das telas de edição)
+        # continuam ao lado do contador.
+        campo.suffix_icon = (ft.Row(tight=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    controls=[caixa, *extras]) if extras else caixa)
 
         def ao_mudar_campo(e):
             contador.value = texto_contador(campo.value, limite)
@@ -9313,9 +9327,9 @@ def main(page: ft.Page):
         até 30 caracteres, com o contador e o bloqueio do limite do Sino."""
         limite = supercontas.LIMITE_DESCRICAO_PAGAMENTO
         campo = ft.TextField(label="Descrição (opcional)", hint_text="Ex.: Adiantamento", color=cores.texto_principal,
-                             counter=texto_contador("", limite), data="f1_descricao_pagamento",
-                             **estilo_campo_texto())
-        ligar_contador_de_limite(campo, "descricao", limite)
+                             data="f1_descricao_pagamento", **estilo_campo_texto())
+        # Etapa 1B (Observação 08): contador dentro do campo, como na Nova conta.
+        ligar_contador_interno(campo, "descricao", limite, "f1_contador_descricao_pagamento")
         return campo
 
     def f1_erro_da_descricao_do_pagamento(campo):
@@ -9892,15 +9906,10 @@ def main(page: ft.Page):
             mostrar_registrar_compra(superconta_id, competencia, mes_inicio, modo="detalhar")
 
         # --- Identificação ------------------------------------------------
-        if categoria["cor"]:
-            fundo_circulo = ft.Colors.with_opacity(0.18, categoria["cor"])
-        else:
-            fundo_circulo = ft.Colors.with_opacity(0.12, cores.detalhes_icone)
-        circulo = ft.Container(
-            width=64, height=64, border_radius=32, bgcolor=fundo_circulo, alignment=ft.Alignment.CENTER,
-            content=ft.Text(categoria["emoji"], size=30) if categoria["emoji"]
-            else ft.Icon(ft.Icons.LAYERS_OUTLINED, size=30, color=cores.detalhes_icone),
-        )
+        # Etapa 1B (Observação 12): o MESMO avatar da linha da superconta em Início (avatar_categoria, com a
+        # categoria completa de f1_dados_da_linha): emoji, cor, realce e o círculo neutro sem categoria.
+        circulo = ft.Container(data="f1_avatar_superconta",
+                               content=avatar_categoria(categorias.get(sc["categoria_id"]), 64))
         identificacao = ft.Row(spacing=16, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
             circulo,
             ft.Column(expand=True, spacing=2, controls=[
@@ -10597,19 +10606,15 @@ def main(page: ft.Page):
             return ao_clicar
 
         campo_nome = ft.TextField(label="Nome da superconta", value=sc["nome"], color=cores.texto_principal,
-                                  **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
+                                  data="f1_nome_edicao_superconta", **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
         campo_valor = ft.TextField(label="Valor total da fatura", value=f"{f['total']:.2f}".replace(".", ","),
                                    keyboard_type=ft.KeyboardType.NUMBER, color=cores.texto_principal,
                                    prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario),
-                                   helper=f"Só a fatura de {f1_nome_competencia(competencia).lower()}.",
-                                   helper_max_lines=3,
-                                   **f1_estilo(ft.Icons.PAYMENTS_OUTLINED))
+                                   data="f1_valor_edicao_superconta", **f1_estilo(ft.Icons.PAYMENTS_OUTLINED))
         vencimento_original = date.fromisoformat(f["data_vencimento"])
         data_escolhida = {"valor": vencimento_original}
         campo_data = ft.TextField(label="Data de vencimento da fatura", value=vencimento_original.strftime("%d/%m/%Y"),
-                                  read_only=True, color=cores.texto_principal,
-                                  helper="Vale para esta fatura e as seguintes sem pagamentos registrados.",
-                                  helper_max_lines=3,
+                                  read_only=True, color=cores.texto_principal, data="f1_data_edicao_superconta",
                                   **f1_estilo(ft.Icons.CALENDAR_MONTH_OUTLINED))
         ano, mes = vencimento_original.year, vencimento_original.month
 
@@ -10677,11 +10682,18 @@ def main(page: ft.Page):
         campo_descricao = ft.TextField(label="Descrição (opcional)", value=descricao_original or "",
                                        hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres", multiline=True,
                                        min_lines=2, max_lines=8, color=cores.texto_principal,
-                                       **f1_estilo(ft.Icons.NOTES))
-        campo_nome.suffix_icon = botao_lapis("Editar nome da superconta", focar(campo_nome))
-        campo_valor.suffix_icon = botao_lapis("Editar valor total da fatura", focar(campo_valor))
-        campo_data.suffix_icon = botao_lapis("Editar data de vencimento da fatura", abrir_seletor)
-        campo_descricao.suffix_icon = botao_lapis("Editar descrição", focar(campo_descricao))
+                                       data="f1_descricao_edicao_superconta", **f1_estilo(ft.Icons.NOTES))
+        # Etapa 1B (Observação 08): as explicações que ficavam embaixo dos campos vão para o "i", antes do lápis.
+        def info_e_lapis(mensagem, nome_info, data_info, lapis):
+            return ft.Row(tight=True, spacing=0, controls=[
+                botao_informacao(mensagem, nome_info, data_info, "f1_informacao_superconta"), lapis])
+
+        campo_valor.suffix_icon = info_e_lapis(
+            f"Só a fatura de {f1_nome_competencia(competencia).lower()}.", "Sobre o valor total da fatura",
+            "f1_info_valor_superconta", botao_lapis("Editar valor total da fatura", focar(campo_valor)))
+        campo_data.suffix_icon = info_e_lapis(
+            "Vale para esta fatura e as seguintes sem pagamentos registrados.", "Sobre o vencimento da fatura",
+            "f1_info_vencimento_superconta", botao_lapis("Editar data de vencimento da fatura", abrir_seletor))
 
         # Resumo da fatura com a prévia do total digitado.
         texto_nao_detalhado = ft.Text("", size=17, weight=ft.FontWeight.BOLD, color=cores.texto_principal,
@@ -10781,8 +10793,13 @@ def main(page: ft.Page):
                 frases.append("Nome, categoria e descrição valem para todas as faturas.")
             f1_dialogo_alteracao_salva([frase for frase in frases if frase], detalhes)
 
-        ligar_contador_de_limite(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, ao_mudar=atualizar)
-        ligar_contador_de_limite(campo_descricao, "descricao", limites.LIMITE_DESCRICAO, ao_mudar=atualizar)
+        # Etapa 1B (Observação 08): contadores dentro dos campos, ao lado do lápis.
+        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_superconta",
+                               ao_mudar=atualizar,
+                               extras=[botao_lapis("Editar nome da superconta", focar(campo_nome))])
+        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO,
+                               "f1_contador_descricao_superconta", ao_mudar=atualizar,
+                               extras=[botao_lapis("Editar descrição", focar(campo_descricao))])
         campo_valor.on_change = atualizar
 
         botao_salvar = f1_botao_principal("Salvar alterações", ft.Icons.SAVE_OUTLINED, salvar,
@@ -11060,16 +11077,28 @@ def main(page: ft.Page):
                                on_click=confirmar)],
         ))
 
+    F1_INFO_DATA_DA_COMPRA = ("Opcional e só informativa: não decide a fatura. Pode ser de outro mês que o da "
+                              "fatura, mas não pode ser posterior a hoje.")
+    F1_INFO_FATURA = "É a fatura que decide a cobrança. A data da compra é só informativa."
+
+    def f1_erro_da_data_da_compra(data_escolhida):
+        """Etapa 1B (Observação 10): a data da compra não pode ser posterior a hoje (data local)."""
+        hoje = date.today()
+        if data_escolhida is not None and data_escolhida > hoje:
+            return f"A data da compra não pode ser posterior a hoje ({hoje.strftime('%d/%m/%Y')})."
+        return ""
+
     def f1_campo_data_da_compra(valor_inicial, ao_mudar, lapis=False, padrao_613=False):
-        """Data da compra (opcional): calendário dentro do campo e botão para limpar.
-        `padrao_613` (Etapa 1A, Adicionar/Detalhar compra): o campo de data da Nova conta -- ícone à
-        esquerda, calendário à direita, "(opcional)" no rótulo e sem texto de ajuda embaixo (a regra
-        "a data não decide a fatura" fica no campo da fatura); o botão de limpar só aparece com data."""
+        """Data da compra (opcional): calendário dentro do campo, botão para limpar (só com data) e o
+        "i" com a regra (Etapa 1B: antes, um texto de ajuda embaixo). `padrao_613` (Adicionar/Detalhar):
+        o campo de data da Nova conta; `lapis` (Editar compra): o lápis no lugar do calendário.
+        Etapa 1B (Observação 10): o calendário não oferece dias depois de hoje; quem salva confere com
+        `f1_erro_da_data_da_compra` (e o banco recusa). Uma data antiga já gravada depois de hoje é
+        mostrada como está e só é conferida se for trocada."""
         data = {"valor": date.fromisoformat(valor_inicial) if valor_inicial else None}
 
         def mostrar_limpar():
-            if padrao_613:
-                botao_limpar.visible = data["valor"] is not None
+            botao_limpar.visible = data["valor"] is not None
 
         def ao_escolher(e):
             if e.control.value:
@@ -11078,11 +11107,13 @@ def main(page: ft.Page):
                 mostrar_limpar()
                 ao_mudar()
 
-        seletor = criar_seletor_data(first_date=date(2000, 1, 1), last_date=date(2100, 12, 31), on_change=ao_escolher)
+        hoje = date.today()
+        seletor = criar_seletor_data(first_date=date(2000, 1, 1), last_date=hoje, on_change=ao_escolher)
         page.overlay.append(seletor)
 
         def abrir(e):
-            seletor.value = data["valor"]
+            # O calendário não aceita um valor depois do último dia (hoje): uma data antiga futura abre em hoje.
+            seletor.value = min(data["valor"], hoje) if data["valor"] else None
             page.show_dialog(seletor)
 
         def limpar(e):
@@ -11095,47 +11126,40 @@ def main(page: ft.Page):
                                                          cores.texto_secundario, 20),
                                      icon_size=20, icon_color=cores.texto_secundario, on_click=limpar,
                                      data="f1_limpar_data_da_compra")
-        if padrao_613:
-            campo = ft.TextField(
-                label="Data da compra (opcional)", hint_text="dd/mm/aaaa", read_only=True, can_request_focus=False,
-                value=data["valor"].strftime("%d/%m/%Y") if data["valor"] else "", color=cores.texto_principal,
-                on_click=abrir, data="f1_data_da_compra",
-                suffix_icon=ft.Row(tight=True, spacing=0, controls=[
-                    botao_limpar,
-                    ft.IconButton(icon=icone_com_nome(ft.Icons.CALENDAR_MONTH, "Escolher data da compra",
-                                                      cores.acao_primaria),
-                                  icon_color=cores.acao_primaria, data="f1_escolher_data_da_compra", on_click=abrir)]),
-                **estilo_campo_criacao(ft.Icons.EVENT_OUTLINED))
-            mostrar_limpar()
-            return campo, data
+        info = botao_informacao(F1_INFO_DATA_DA_COMPRA, "Sobre a data da compra", "f1_info_data_da_compra",
+                                "f1_informacao_compra")
+        if lapis:
+            escolher = ft.IconButton(icon=icone_com_nome(ft.Icons.EDIT_OUTLINED, "Escolher data da compra",
+                                                         cores.texto_secundario, 20),
+                                     icon_size=20, icon_color=cores.texto_secundario, on_click=abrir,
+                                     data="f1_escolher_data_da_compra")
+        else:
+            escolher = ft.IconButton(icon=icone_com_nome(ft.Icons.CALENDAR_MONTH, "Escolher data da compra",
+                                                         cores.acao_primaria),
+                                     icon_color=cores.acao_primaria, data="f1_escolher_data_da_compra", on_click=abrir)
         campo = ft.TextField(
-            label="Data da compra", hint_text="dd/mm/aaaa", read_only=True, can_request_focus=False,
-            helper="Opcional e só informativa: não decide a fatura.", helper_max_lines=2,
+            label="Data da compra (opcional)", hint_text="dd/mm/aaaa", read_only=True, can_request_focus=False,
             value=data["valor"].strftime("%d/%m/%Y") if data["valor"] else "", color=cores.texto_principal,
             on_click=abrir, data="f1_data_da_compra",
-            suffix_icon=ft.Row(tight=True, spacing=0, controls=[
-                botao_limpar,
-                ft.IconButton(icon=icone_com_nome(ft.Icons.EDIT_OUTLINED if lapis else ft.Icons.CALENDAR_MONTH,
-                                                  "Escolher data da compra",
-                                                  cores.texto_secundario if lapis else cores.acao_primaria, 20),
-                              icon_size=20, icon_color=cores.acao_primaria, on_click=abrir)]),
-            **f1_estilo(ft.Icons.CALENDAR_MONTH_OUTLINED if lapis else None))
+            suffix_icon=ft.Row(tight=True, spacing=0, controls=[botao_limpar, info, escolher]),
+            **estilo_campo_criacao(ft.Icons.EVENT_OUTLINED))
+        mostrar_limpar()
         return campo, data
 
-    def f1_nota_de_categoria(sc, campo_categoria):
-        """Texto sob a Categoria da compra: sem categoria própria, a compra é
-        classificada pela categoria da superconta (herança dinâmica, 03/11)."""
+    def f1_texto_heranca_categoria(sc):
+        """Herança dinâmica da categoria (03/11), o texto do "i" da Categoria da compra."""
         categoria_sc = f1_categorias().get(sc["categoria_id"])
-        nota = ft.Text("", size=12, color=cores.texto_secundario, data="f1_nota_categoria")
+        return (f"Sem categoria própria: nos gráficos, a compra entra em \"{categoria_sc['nome']}\", a categoria da "
+                "superconta." if categoria_sc else
+                "Sem categoria própria e superconta sem categoria: a compra fica em \"Sem categoria\".")
 
-        def atualizar():
-            sem_propria = not campo_categoria.value
-            nota.visible = sem_propria
-            nota.value = (f"Sem categoria própria: nos gráficos, a compra entra em \"{categoria_sc['nome']}\", a "
-                          "categoria da superconta." if categoria_sc else
-                          "Sem categoria própria e superconta sem categoria: a compra fica em \"Sem categoria\".")
-        atualizar()
-        return nota, atualizar
+    def f1_categoria_com_informacao(sc, campo_categoria):
+        """Categoria da compra com o "i" da herança ao lado (Etapa 1B: antes, uma nota embaixo). O "i"
+        fica fora do seletor para não abrir a lista ao ser tocado."""
+        return ft.Row(spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+            campo_categoria,
+            botao_informacao(f1_texto_heranca_categoria(sc), "Sobre a categoria da compra", "f1_info_categoria",
+                             "f1_informacao_compra")])
 
     def f1_faixa_da_compra(sc, f, competencia, modo="adicionar"):
         ultimo = (("Compras não detalhadas", f["nao_detalhado"]) if modo == "detalhar"
@@ -11221,18 +11245,12 @@ def main(page: ft.Page):
             border_radius=RAIO_EDICAO, border_width=1, focused_border_width=2, text_size=15,
             leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
             data="f1_categoria_compra", **estilo_lista())
-        nota_categoria, atualizar_nota = f1_nota_de_categoria(sc, campo_categoria)
-        # Uma célula fixa da grade: escondida (sem deixar espaço) quando a compra tem categoria própria.
-        linha_nota_categoria = ft.Container(col=12, data="f1_linha_nota_categoria", content=ft.Row(
-            spacing=8, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                ft.Icon(ft.Icons.INFO_OUTLINE, size=16, color=cores.texto_secundario),
-                ft.Container(expand=True, content=nota_categoria)]))
+        # Etapa 1B (Observação 08): a herança da categoria da superconta fica no "i" ao lado do seletor.
+        categoria_com_info = f1_categoria_com_informacao(sc, campo_categoria)
 
         def atualizar_nota_categoria():
-            atualizar_nota()
-            linha_nota_categoria.visible = nota_categoria.visible
+            pass  # o texto do "i" não depende da escolha (a herança só vale sem categoria própria)
 
-        atualizar_nota_categoria()
         ultima_categoria = {"valor": ""}
 
         def ao_mudar_categoria(e):
@@ -11274,9 +11292,13 @@ def main(page: ft.Page):
                                                            cores.texto_secundario, 24),
                                        icon_color=cores.texto_secundario, data="f1_escolher_primeira_fatura")
         campo_primeira = ft.TextField(label="Primeira fatura", read_only=True, can_request_focus=False,
-                                      color=cores.texto_principal, data="f1_primeira_fatura", suffix_icon=botao_primeira,
-                                      helper="É a fatura que decide a cobrança. A data da compra é só informativa.",
-                                      helper_max_lines=2, **estilo_campo_criacao(ft.Icons.CREDIT_CARD))
+                                      color=cores.texto_principal, data="f1_primeira_fatura",
+                                      # Etapa 1B: a regra fica no "i" (antes, texto de ajuda embaixo).
+                                      suffix_icon=ft.Row(tight=True, spacing=0, controls=[
+                                          botao_informacao(F1_INFO_FATURA, "Sobre a fatura da compra",
+                                                           "f1_info_fatura", "f1_informacao_compra"),
+                                          botao_primeira]),
+                                      **estilo_campo_criacao(ft.Icons.CREDIT_CARD))
 
         async def focar_primeira():
             await focar_depois(botao_primeira)
@@ -11396,7 +11418,7 @@ def main(page: ft.Page):
             faixa_tipo.bgcolor, faixa_tipo.border_radius = cores.grafico_total_fundo, 12
             faixa_tipo.padding = ft.Padding(16, 12, 16, 12)
             controles = [celula(bloco_tipos), celula(faixa_tipo), celula(campo_nome, meia),
-                         celula(ft.Row(controls=[campo_categoria]), meia), linha_nota_categoria]
+                         celula(categoria_com_info, meia)]
             if t == "unica":
                 controles += [celula(campo_valor, meia), celula(campo_data, meia)]
             elif t == "parcelada":
@@ -11431,6 +11453,7 @@ def main(page: ft.Page):
                 erro_de_limite("nome_conta", nome, limites.LIMITE_NOME_CONTA)
                 or erro_de_limite("descricao", descricao, limites.LIMITE_DESCRICAO)
                 or ("Informe um valor válido." if valor is None else "")
+                or f1_erro_da_data_da_compra(data_compra["valor"])
                 or (database.MENSAGEM_QUANTIDADE_DE_PARCELAS if parcelada and quantidade is None else "")
                 or ("O término não pode ser anterior à primeira fatura."
                     if termino is not None and termino < primeira["valor"] else "")
@@ -11526,6 +11549,7 @@ def main(page: ft.Page):
         f = supercontas.obter_fatura(superconta_id, competencia)
         parcelada = l["tipo"] == "parcelada"
         valor_original = l["valor_total"] if parcelada else l["valor"]
+        meia = {"xs": 12, "sm": 6}
 
         def voltar():
             mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
@@ -11540,7 +11564,7 @@ def main(page: ft.Page):
             return ao_clicar
 
         campo_nome = ft.TextField(label="Nome da compra", value=l["nome"], color=cores.texto_principal,
-                                  **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
+                                  data="f1_nome_edicao_compra", **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
         ajuda_valor = None
         if parcelada:
             ajuda_valor = (f"{texto_parcela(l['parcela'])} nesta fatura: {formatar_moeda(l['valor'])}. Ao mudar o "
@@ -11549,7 +11573,7 @@ def main(page: ft.Page):
             ajuda_valor = "Valor nesta fatura. Ao salvar, você escolhe se vale também para as próximas."
         campo_valor = ft.TextField(label=F1_ROTULO_VALOR[l["tipo"]],
                                    value=f"{valor_original:.2f}".replace(".", ","), keyboard_type=ft.KeyboardType.NUMBER,
-                                   color=cores.texto_principal, helper=ajuda_valor, helper_max_lines=4,
+                                   color=cores.texto_principal, data="f1_valor_edicao_compra",
                                    prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario),
                                    **f1_estilo(ft.Icons.PAYMENTS_OUTLINED))
         categoria_original = l["categoria_id"]
@@ -11568,11 +11592,17 @@ def main(page: ft.Page):
             trailing_icon=seta_e_lapis(ft.Icons.ARROW_DROP_DOWN), selected_trailing_icon=seta_e_lapis(ft.Icons.ARROW_DROP_UP),
             **estilo_lista())
         ultima_categoria = {"valor": campo_categoria.value}
-        nota_categoria, atualizar_nota_categoria = f1_nota_de_categoria(sc, campo_categoria)
-        nota_categoria.visible = nota_categoria.visible and not l["nao_detalhado"]
+        # Etapa 1B (Observação 08): a herança da categoria fica no "i" ao lado do seletor (nas compras não
+        # detalhadas, sem categoria editável, não há o "i").
+        categoria_com_info = (ft.Row(controls=[campo_categoria]) if l["nao_detalhado"]
+                              else f1_categoria_com_informacao(sc, campo_categoria))
+
+        def atualizar_nota_categoria():
+            pass
         campo_descricao = ft.TextField(label="Descrição (opcional)", value=l["descricao"] or "",
                                        hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres", multiline=True,
-                                       min_lines=2, max_lines=8, color=cores.texto_principal, **f1_estilo(ft.Icons.NOTES))
+                                       min_lines=2, max_lines=8, color=cores.texto_principal,
+                                       data="f1_descricao_edicao_compra", **f1_estilo(ft.Icons.NOTES))
         info_tipo = {"unica": "Única", "parcelada": f"Parcelada · {texto_parcela(l['parcela'])}" if l.get("parcela") else "Parcelada",
                      "mensal": "Recorrência mensal", "anual": "Recorrência anual"}[l["tipo"]]
         if l["tipo"] in ("mensal", "anual"):
@@ -11580,15 +11610,22 @@ def main(page: ft.Page):
                           else ", sem término")
         campo_tipo = ft.TextField(label="Tipo da compra", value=info_tipo, read_only=True, can_request_focus=False,
                                   multiline=True, min_lines=1, max_lines=3, color=cores.texto_principal,
-                                  helper="O tipo não muda depois de registrada.", data="f1_tipo_compra_edicao",
+                                  data="f1_tipo_compra_edicao", suffix_icon=botao_informacao(
+                                      "O tipo não muda depois de registrada.", "Sobre o tipo da compra",
+                                      "f1_info_tipo_edicao", "f1_informacao_compra"),
                                   **f1_estilo(ft.Icons.REPEAT))
         campo_primeira = ft.TextField(label=F1_ROTULO_PRIMEIRA[l["tipo"]], value=f1_nome_competencia(l["primeira_competencia"]),
                                       read_only=True, can_request_focus=False, color=cores.texto_principal,
-                                      data="f1_primeira_fatura_edicao", **f1_estilo(ft.Icons.EVENT_OUTLINED))
+                                      data="f1_primeira_fatura_edicao", suffix_icon=botao_informacao(
+                                          F1_INFO_FATURA + " A fatura não muda depois de registrada.",
+                                          "Sobre a fatura da compra", "f1_info_fatura_edicao", "f1_informacao_compra"),
+                                      **f1_estilo(ft.Icons.CREDIT_CARD))
         erro = ft.Text("", color=cores.texto_erro, size=12)
-        campo_nome.suffix_icon = botao_lapis("Editar nome da compra", focar(campo_nome))
-        campo_valor.suffix_icon = botao_lapis("Editar valor", focar(campo_valor))
-        campo_descricao.suffix_icon = botao_lapis("Editar descrição", focar(campo_descricao))
+        # Etapa 1B: a explicação do valor (parcelada/recorrente) fica no "i" do campo, antes do lápis.
+        campo_valor.suffix_icon = (ft.Row(tight=True, spacing=0, controls=[
+            botao_informacao(ajuda_valor, "Sobre o valor da compra", "f1_info_valor_edicao", "f1_informacao_compra"),
+            botao_lapis("Editar valor", focar(campo_valor))]) if ajuda_valor
+            else botao_lapis("Editar valor", focar(campo_valor)))
 
         def atualizar(e=None):
             atualizar_previa()
@@ -11701,6 +11738,8 @@ def main(page: ft.Page):
                 erro_de_limite("nome_conta", nome, limites.LIMITE_NOME_CONTA)
                 or erro_de_limite("descricao", descricao, limites.LIMITE_DESCRICAO)
                 or ("Informe um valor válido." if valor is None else "")
+                # Etapa 1B (Observação 10): só a data nova é conferida; uma data antiga fica como está.
+                or (f1_erro_da_data_da_compra(data_compra["valor"]) if alteracoes()["data"] else "")
             )
             if erro.value:
                 page.update()
@@ -11778,8 +11817,12 @@ def main(page: ft.Page):
                                   style=ft.ButtonStyle(color=cores.acao_primaria)),
                 ]))
 
-        ligar_contador_de_limite(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, ao_mudar=atualizar)
-        ligar_contador_de_limite(campo_descricao, "descricao", limites.LIMITE_DESCRICAO, ao_mudar=atualizar)
+        # Etapa 1B (Observação 08): contadores dentro dos campos, ao lado do lápis.
+        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_edicao",
+                               ao_mudar=atualizar, extras=[botao_lapis("Editar nome da compra", focar(campo_nome))])
+        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO, "f1_contador_descricao_edicao",
+                               ao_mudar=atualizar,
+                               extras=[botao_lapis("Editar descrição", focar(campo_descricao))])
         campo_valor.on_change = atualizar
         botao_salvar = f1_botao_principal("Salvar alterações", ft.Icons.SAVE_OUTLINED, salvar,
                                           {"xs": 8, "sm": 5, "md": 3}, data="f1_salvar_edicao_compra")
@@ -11795,15 +11838,16 @@ def main(page: ft.Page):
                            "f1_rodape_editar_compra")
         f1_mostrar_formulario(f1_cabecalho("Editar compra", voltar), [
             f1_faixa_da_compra(sc, f, competencia),
+            # Etapa 1B (Observação 11): Nome | Categoria, Valor | Tipo, Data | Fatura e Descrição na linha
+            # toda; em janela estreita (abaixo de 576 px), um campo por linha, na mesma ordem.
             ft.ResponsiveRow(data="f1_grade_editar_compra", spacing=12, run_spacing=12,
                              vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                ft.Container(col=12, content=campo_nome),
-                ft.Container(col={"xs": 12, "md": 6}, content=campo_valor),
-                ft.Container(col={"xs": 12, "md": 6}, content=campo_data),
-                ft.Container(col={"xs": 12, "md": 6}, content=ft.Column(spacing=4, controls=[
-                    ft.Row(controls=[campo_categoria]), nota_categoria])),
-                ft.Container(col={"xs": 12, "md": 6}, content=campo_tipo),
-                ft.Container(col={"xs": 12, "md": 6}, content=campo_primeira),
+                ft.Container(col=meia, content=campo_nome),
+                ft.Container(col=meia, content=categoria_com_info),
+                ft.Container(col=meia, content=campo_valor),
+                ft.Container(col=meia, content=campo_tipo),
+                ft.Container(col=meia, content=campo_data),
+                ft.Container(col=meia, content=campo_primeira),
                 ft.Container(col=12, content=campo_descricao),
                 ft.Container(col=12, content=resumo),
             ]),

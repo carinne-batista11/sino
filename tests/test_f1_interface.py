@@ -750,8 +750,10 @@ class TestRefinamentoDetalhes(TesteF1Interface):
                              self.por_data(pagina, f"f1_compra_{feira}")).content.content  # 06/11: chip com respiro à direita
         self.assertEqual(chip.tooltip, "Categoria herdada da superconta")
         self.clicar(pagina, self.por_data(pagina, f"f1_editar_compra_{feira}"))
-        self.assertIn("Sem categoria própria: nos gráficos, a compra entra em \"Cartão de crédito\", a categoria "
-                      "da superconta.", self.textos(pagina))
+        # Etapa 1B (Observação 08): o texto da herança fica no "i" ao lado da Categoria.
+        self.assertEqual(self.por_data(pagina, "f1_info_categoria").tooltip,
+                         "Sem categoria própria: nos gráficos, a compra entra em \"Cartão de crédito\", a categoria "
+                         "da superconta.")
 
     def test_recorrencias_futuras(self):
         pagina = self.abrir()
