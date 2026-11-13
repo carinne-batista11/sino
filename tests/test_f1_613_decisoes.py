@@ -136,10 +136,13 @@ class TestValorVariavelEPendente(TesteSupercontas):
         self.assertEqual(self.fatura("2026-12")["total"], 0.0)  # as outras pendências não mudam
 
     def test_definir_o_pendente_em_fatura_com_pagamento_reabre_e_preserva(self):
-        _criar(self, "Luz", 150.0, "mensal", "2026-10", termino="2026-12", variavel=True, modo="adicionar")
+        # Etapa 1C (Obs. 15): uma fatura com compra pendente não pode mais ser quitada; o estado "fatura paga
+        # com uma pendente" só surge quando a compra variável chega DEPOIS do pagamento (como aqui).
         _criar(self, "Mercado", 50.0, "unica", "2026-11", modo="adicionar")
         supercontas.marcar_fatura_como_paga(self.nubank, "2026-11", "2026-09-15")
+        _criar(self, "Luz", 150.0, "mensal", "2026-10", termino="2026-12", variavel=True, modo="adicionar")
         self.assertEqual(self.fatura("2026-11")["status"], "pago")
+        self.assertFalse(self.fatura("2026-11")["quitada"])  # pago, mas não integralmente: há uma pendente
         pago = self.consultar("SELECT * FROM pp_pagamentos ORDER BY id")
         luz = [l for l in self.fatura("2026-11")["lancamentos"] if l["nome"] == "Luz"][0]["id"]
         supercontas.editar_lancamento(luz, "somente", "Luz", 120.0)

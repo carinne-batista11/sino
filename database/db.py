@@ -4717,11 +4717,35 @@ def _f1_sql(cursor, coluna_id="contas.id"):
 
 
 
+def _f1_sql_fatura_so_com_pendentes(cursor, coluna_id="contas.id", coluna_valor="valor"):
+    """Etapa 1C (Obs. 15; R8/V5 da 6.12): condição SQL das faturas com total conhecido ZERO e compras
+    de "Valor pendente" -- nas listas elas são "Valor pendente", nunca uma dívida de R$ 0,00 nem uma
+    fatura que some. Sem as tabelas: "0"."""
+    if not (_tabela_existe(cursor, TABELA_F1_FATURAS) and _tabela_existe(cursor, TABELA_VALOR_PENDENTE)):
+        return "0"
+    return (f"({coluna_id} IN (SELECT ff.conta_id FROM f1_faturas ff WHERE EXISTS ("
+            "SELECT 1 FROM contas cp LEFT JOIN f1_lancamentos lp ON lp.conta_id = cp.id "
+            "LEFT JOIN f1_lancamentos_series sp ON sp.serie_id = cp.serie_id "
+            f"WHERE COALESCE(lp.superconta_id, sp.superconta_id) = ff.superconta_id "
+            "AND substr(cp.data_vencimento, 1, 7) = ff.competencia "
+            f"AND cp.id IN (SELECT conta_id FROM {TABELA_VALOR_PENDENTE}))) "
+            f"AND ROUND({coluna_valor} * 100) = 0)")
+
+
+def _f1_sql_eh_pendente(cursor):
+    """`_sql_eh_pendente` das listas, com a fatura só de pendentes (Etapa 1C) também como pendente."""
+    oficial = _sql_eh_pendente(cursor)
+    fatura = _f1_sql_fatura_so_com_pendentes(cursor)
+    return oficial if fatura == "0" else f"(CASE WHEN {fatura} THEN 1 ELSE {oficial} END)"
+
+
 def _f1_sem_valor_a_pagar(cursor):
-    """F1-10: filtro que tira de "próximas" e "em atraso" as faturas sem valor a pagar (total 0)."""
+    """F1-10: filtro que tira de "próximas" e "em atraso" as faturas sem valor a pagar (total 0).
+    Etapa 1C: a fatura com total zero e compras de "Valor pendente" fica (é uma despesa pendente)."""
     if not _tabela_existe(cursor, TABELA_F1_FATURAS):
         return ""
-    return " AND NOT (id IN (SELECT conta_id FROM f1_faturas) AND ROUND(valor * 100) = 0)"
+    return (" AND NOT (id IN (SELECT conta_id FROM f1_faturas) AND ROUND(valor * 100) = 0"
+            f" AND NOT {_f1_sql_fatura_so_com_pendentes(cursor)})")
 
 
 def _f1_marcas(marca):
@@ -4732,7 +4756,7 @@ def listar_contas(usuario_id, ano_mes=None):
     conexao = conectar()
     cursor = conexao.cursor()
     total_pago = _sql_total_pago_centavos(cursor)
-    pendente = _sql_eh_pendente(cursor)  # Sino 6.12 (Etapa 8): valor pendente (R8)
+    pendente = _f1_sql_eh_pendente(cursor)  # Sino 6.12 (Etapa 8): valor pendente (R8); F1 Etapa 1C
     filtro_f1, marca_f1 = _f1_sql(cursor)
 
     if ano_mes:
@@ -4800,7 +4824,7 @@ def listar_contas_proximas(usuario_id, dias=7):
     cursor.execute(
         f"""
         SELECT id, nome, valor, data_vencimento, status, categoria_id, serie_id, descricao,
-               {_sql_total_pago_centavos(cursor)}, {_sql_eh_pendente(cursor)}, {marca_f1}
+               {_sql_total_pago_centavos(cursor)}, {_f1_sql_eh_pendente(cursor)}, {marca_f1}
         FROM contas
         WHERE usuario_id = ? AND status = 'pendente'
               AND data_vencimento BETWEEN ? AND ?{filtro_f1}{_f1_sem_valor_a_pagar(cursor)}
@@ -4830,7 +4854,7 @@ def listar_contas_atrasadas(usuario_id):
     cursor.execute(
         f"""
         SELECT id, nome, valor, data_vencimento, categoria_id, serie_id, descricao,
-               {_sql_total_pago_centavos(cursor)}, {_sql_eh_pendente(cursor)}, {marca_f1}
+               {_sql_total_pago_centavos(cursor)}, {_f1_sql_eh_pendente(cursor)}, {marca_f1}
         FROM contas
         WHERE usuario_id = ? AND status = 'pendente' AND data_vencimento < ?{filtro_f1}{_f1_sem_valor_a_pagar(cursor)}
         ORDER BY data_vencimento
@@ -5808,9 +5832,18 @@ def pendentes_por_categoria(usuario_id, inicio, fim):
     """V7: {categoria_id (None = sem categoria): quantidade} das contas com valor pendente no período."""
     conexao = conectar()
     try:
+        cursor = conexao.cursor()
+        if _tabela_existe(cursor, TABELA_F1_FATURAS):
+            # F1 (Etapa 1C): a compra de superconta sem categoria própria conta na categoria da superconta
+            # (herança dinâmica, alternativa b) -- a mesma em que o valor dela entra no gráfico.
+            categoria = ("COALESCE(contas.categoria_id, (SELECT s.categoria_id FROM f1_supercontas s WHERE s.id = "
+                         "COALESCE((SELECT l.superconta_id FROM f1_lancamentos l WHERE l.conta_id = contas.id), "
+                         "(SELECT ls.superconta_id FROM f1_lancamentos_series ls WHERE ls.serie_id = contas.serie_id))))")
+        else:
+            categoria = "categoria_id"
         linhas = conexao.execute(
-            f"SELECT categoria_id, SUM({_sql_eh_pendente(conexao.cursor())}) FROM contas "
-            "WHERE usuario_id = ? AND data_vencimento BETWEEN ? AND ? GROUP BY categoria_id",
+            f"SELECT {categoria}, SUM({_sql_eh_pendente(cursor)}) FROM contas "
+            "WHERE usuario_id = ? AND data_vencimento BETWEEN ? AND ? GROUP BY 1",
             (usuario_id, inicio, fim)).fetchall()
     finally:
         conexao.close()

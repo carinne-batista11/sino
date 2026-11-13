@@ -4,6 +4,7 @@ Tela de login/cadastro + tela de Categorias (CRUD).
 """
 
 import asyncio
+import math
 import os
 import re
 import sys
@@ -1465,7 +1466,8 @@ def parse_valor(texto):
         valor = float(texto)
     except ValueError:
         return None
-    return valor if valor > 0 else None
+    # Etapa 1C (F1): "inf"/"nan" digitados viravam float não finito e quebravam a gravação.
+    return valor if math.isfinite(valor) and valor > 0 else None
 
 
 def parse_valor_informado(texto):
@@ -3333,12 +3335,15 @@ def main(page: ft.Page):
         ))
 
     def mostrar_dialogo_pagamento_parcial(conta_id, nome, situacao, ao_concluir, registrar_pagamento=None,
-                                          descricao_opcional=False):
+                                          descricao_opcional=False, maximo_centavos=None, motivo_do_maximo=None):
         """Registra um pagamento parcial: valor e data (hoje por padrão). O
-        limite fica no `helper`, visível com ou sem foco no campo."""
+        limite fica no `helper`, visível com ou sem foco no campo. F1 (Etapa 1C): `maximo_centavos`
+        abaixo do saldo (fatura com compras de valor pendente: o parcial não pode quitá-la)."""
         saldo = situacao["saldo_centavos"]
+        maximo = saldo if maximo_centavos is None else min(saldo, maximo_centavos)
         campo_valor = ft.TextField(label="Valor a pagar",
-                                   helper=f"Valor máximo: {formatar_moeda(pagamentos.reais(saldo))}",
+                                   helper=f"Valor máximo: {formatar_moeda(pagamentos.reais(maximo))}"
+                                   + (f" ({motivo_do_maximo})" if motivo_do_maximo else ""),
                                    keyboard_type=ft.KeyboardType.NUMBER, color=cores.texto_principal,
                                    autofocus=True, **estilo_campo_texto())
         campo_data = ft.TextField(label="Data do pagamento", value=date.today().strftime("%d/%m/%Y"),
@@ -3363,6 +3368,8 @@ def main(page: ft.Page):
                 erro.value = "Informe um valor maior que zero, com no máximo dois decimais."
             elif centavos > saldo:
                 erro.value = f"O valor é maior que o saldo devedor ({formatar_moeda(pagamentos.reais(saldo))})."
+            elif centavos > maximo:
+                erro.value = f"O valor máximo agora é {formatar_moeda(pagamentos.reais(maximo))} ({motivo_do_maximo})."
             elif data is None:
                 erro.value = "Informe a data no formato dd/mm/aaaa."
             elif data > date.today():
@@ -9241,6 +9248,30 @@ def main(page: ft.Page):
             col=col, height=44, data=data, on_click=lambda e: ao_clicar(),
         )
 
+    def f1_campo_monetario(campo, aceita_zero=False):
+        """Etapa 1C (Observação 15.4): campo de valor da F1. Ao receber o foco, o texto todo fica
+        selecionado -- digitar SUBSTITUI o valor anterior ("0,00" + "500" era "0,00500"); ao sair, um
+        valor válido é reescrito no formato do Sino ("500" -> "500,00", "1234,5" -> "1.234,50"). Não muda
+        o que é gravado (a leitura continua por parse_valor) e não remonta nada durante a digitação (a
+        correção de foco da Etapa 1A continua valendo)."""
+        def ao_focar(e):
+            texto = campo.value or ""
+            if texto:
+                campo.selection = ft.TextSelection(base_offset=0, extent_offset=len(texto))
+                page.update()
+
+        def ao_sair(e):
+            valor = (parse_valor_informado if aceita_zero else parse_valor)(campo.value)
+            if valor is not None:
+                formatado = formatar_moeda(valor)[len("R$ "):]
+                if formatado != campo.value:
+                    campo.value = formatado
+                    page.update()
+
+        campo.on_focus = ao_focar
+        campo.on_blur = ao_sair
+        return campo
+
     def f1_habilitar(botao, habilitado):
         botao.disabled = not habilitado
         botao.bgcolor = cores.acao_primaria if habilitado else cores.botao_desabilitado_fundo
@@ -9346,6 +9377,10 @@ def main(page: ft.Page):
             mostrar_aviso_pagamentos(str(supercontas.FaturaPendenteDeConciliacaoError(f["excedente"])),
                                      titulo="Fatura pendente de conciliação")
             return
+        if f["compras_com_valor_pendente"]:  # Etapa 1C (Obs. 15): nada de quitação (nem de R$ 0,00)
+            mostrar_aviso_pagamentos(str(supercontas.FaturaComValorPendenteError(
+                [p["nome"] for p in f["compras_com_valor_pendente"]])), titulo="Compras com valor pendente")
+            return
         situacao = supercontas.situacao_da_fatura(superconta_id, competencia)
         saldo = situacao["saldo_centavos"]
         moeda = lambda c: formatar_moeda(pagamentos.reais(c))  # noqa: E731
@@ -9445,7 +9480,8 @@ def main(page: ft.Page):
                     ft.Column(expand=True, spacing=2, controls=[
                         ft.Text(c["nome"], size=14, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
                         ft.Text(f1_tipo_da_compra_futura(c), size=13, color=cores.texto_secundario)]),
-                    ft.Text(formatar_moeda(c["valor_proximo"]), size=14, weight=ft.FontWeight.BOLD,
+                    ft.Text(TEXTO_VALOR_PENDENTE if c.get("pendente") else formatar_moeda(c["valor_proximo"]), size=14,
+                            weight=ft.FontWeight.BOLD,
                             color=cores.texto_principal, no_wrap=True)])]
         if not lista:
             linhas = [ft.Text("Não há compras futuras depois desta fatura.", size=14, color=cores.texto_secundario)]
@@ -9633,7 +9669,10 @@ def main(page: ft.Page):
         compra), a partir de supercontas.planejar_compra. "" sem plano."""
         if plano is None:
             return ""
-        faturas = plano["faturas"]
+        # Etapa 1C (Obs. 15): numa recorrência variável, as ocorrências seguintes entram com "Valor pendente"
+        # (valor 0 no plano) -- não somam a nenhum total nem "entram na previsão".
+        pendentes_no_plano = [f for f in plano["faturas"] if not f["valor"]]
+        faturas = [f for f in plano["faturas"] if f["valor"]]
         informadas = [f for f in faturas if not f["estimativa"]]
         estimativas = [f for f in faturas if f["estimativa"]]
         adicionar = plano["modo"] == "adicionar"
@@ -9678,6 +9717,11 @@ def main(page: ft.Page):
             else:
                 partes.append(f"Nas faturas ainda sem total informado ({f1_lista_de_meses(estimativas)}), a compra "
                               "entra na previsão.")
+        if pendentes_no_plano:
+            lista = f1_lista_de_meses(pendentes_no_plano)
+            onde = (f"Na fatura de {lista}" if len(pendentes_no_plano) == 1 else
+                    f"Nas {lista}" if len(pendentes_no_plano) > 3 else f"Nas faturas de {lista}")
+            partes.append(f"{onde}, a compra entra com “Valor pendente” (conta zero até ser informada).")
         reabertas = [f for f in informadas if f["paga"] and f["acrescimo"] and adicionar]
         if reabertas:
             partes.append(f"A fatura de {f1_lista_de_meses(reabertas)} já está paga: com o acréscimo, volta a ficar "
@@ -9987,12 +10031,25 @@ def main(page: ft.Page):
             mostrar_aviso_pagamentos(str(supercontas.FaturaPendenteDeConciliacaoError(f["excedente"])),
                                      titulo="Fatura pendente de conciliação")
 
+        pendentes = f["compras_com_valor_pendente"]
+
+        def recusar_por_valor_pendente(parcial=False):
+            # Etapa 1C (Obs. 15): sem quitação integral (nem pagamento de R$ 0,00) com compras pendentes.
+            mostrar_aviso_pagamentos(
+                str(supercontas.FaturaComValorPendenteError([p["nome"] for p in pendentes], parcial=parcial)),
+                titulo="Compras com valor pendente")
+
         def pagamento_parcial(e):
             if f["pendente_conciliacao"]:
                 recusar_por_conciliacao()
                 return
+            if pendentes and situacao["saldo_centavos"] <= 1:  # nada abaixo do saldo que seja > 0
+                recusar_por_valor_pendente(parcial=True)
+                return
             mostrar_dialogo_pagamento_parcial(
                 f["conta_id"], sc["nome"], situacao, redesenhar, descricao_opcional=True,
+                maximo_centavos=situacao["saldo_centavos"] - 1 if pendentes else None,
+                motivo_do_maximo="há compras com valor pendente" if pendentes else None,
                 registrar_pagamento=lambda _conta_id, centavos, data, saldo_esperado_centavos=None, descricao=None:
                 supercontas.registrar_pagamento_da_fatura(superconta_id, competencia, centavos, data,
                                                           saldo_esperado_centavos, descricao=descricao))
@@ -10017,7 +10074,8 @@ def main(page: ft.Page):
                 chip_status,
                 ft.Button(content=status["acao"], icon=ft.Icons.CHECK, bgcolor=cores.acao_pagamento,
                           color=cores.texto_sobre_pagamento, data="f1_marcar_como_paga",
-                          on_click=lambda e: f1_pagar_fatura_inteira(superconta_id, competencia, redesenhar)),
+                          on_click=lambda e: recusar_por_valor_pendente() if pendentes
+                          else f1_pagar_fatura_inteira(superconta_id, competencia, redesenhar)),
                 ft.OutlinedButton(content="Registrar pagamento parcial", icon=ft.Icons.PAYMENTS_OUTLINED,
                                   data="f1_pagamento_parcial", on_click=pagamento_parcial,
                                   style=ft.ButtonStyle(color=cores.acao_primaria)),
@@ -10068,6 +10126,18 @@ def main(page: ft.Page):
                                                            side=ft.BorderSide(1, cores.aviso_texto))),
                 ])])]
 
+        # --- Compras com valor pendente (Etapa 1C, Obs. 15; R8 da 6.12) -----
+        aviso_pendentes = []
+        if pendentes:
+            nomes = ", ".join(f"“{p['nome']}”" for p in pendentes)
+            quantidade_p = len(pendentes)
+            aviso_pendentes = [f1_aviso(
+                (f"{'1 compra desta fatura está' if quantidade_p == 1 else f'{quantidade_p} compras desta fatura estão'}"
+                 f" com valor pendente: {nomes}. O total mostra só os valores já informados. Informe "
+                 f"{'o valor' if quantidade_p == 1 else 'os valores'} pelo lápis da compra; até lá, a fatura não pode "
+                 "ser quitada por inteiro."),
+                data="f1_aviso_valores_pendentes")]
+
         # --- Cartões -------------------------------------------------------
         def celula(icone, rotulo, valor, complemento=None, largura_total=False, texto_longo=False,
                    cor_valor=None, acao=None, data=None):
@@ -10103,8 +10173,13 @@ def main(page: ft.Page):
         quantidade_futuras = (f["compras_com_parcelas_futuras"] + f["recorrencias_com_termino"]
                               + f["recorrencias_sem_termino"])
         grade = ft.ResponsiveRow(spacing=12, run_spacing=12, controls=[
-            celula(ft.Icons.PAYMENTS_OUTLINED, "Valor total da fatura", formatar_moeda(f["total"]),
-                   complemento="Estimativa: soma das compras previstas" if f["estimativa"] else None),
+            celula(ft.Icons.PAYMENTS_OUTLINED, "Valor total da fatura",
+                   TEXTO_VALOR_PENDENTE if pendentes and not database.centavos_de(f["total"])
+                   else formatar_moeda(f["total"]),
+                   complemento=" · ".join(texto for texto in (
+                       "Estimativa: soma das compras previstas" if f["estimativa"] else None,
+                       (f"+{len(pendentes)} {'compra' if len(pendentes) == 1 else 'compras'} com valor pendente"
+                        if pendentes else None)) if texto) or None, data="f1_cartao_total"),
             celula(ft.Icons.CALENDAR_MONTH, "Vencimento", f1_data_br(f["data_vencimento"]),
                    complemento="Vence hoje" if status["vence_hoje"] else None),
             celula(ft.Icons.PRICE_CHECK, "Total pago", formatar_moeda(pagamentos.reais(situacao["pago_centavos"]))),
@@ -10176,6 +10251,7 @@ def main(page: ft.Page):
             return ft.Container(expand=peso, data=data, alignment=alinhamento, content=conteudo)
 
         LARGURA_RS, ESPACO_RS, LARGURA_MARCA, FOLGA_VALOR = 22, 6, 24, 24
+        LARGURA_VALOR_PENDENTE = 112  # "Valor pendente" (14 px, itálico) inteiro na janela estreita (Etapa 1C)
 
         def largura_numero(texto):
             return sum(9.5 if c.isdigit() else 5.0 for c in texto)
@@ -10196,7 +10272,11 @@ def main(page: ft.Page):
         # Onde o "R$" começa nas linhas até 9.999,99 (o rótulo "Valor" fica em cima dele).
         INICIO_RS = LARGURA_VALOR - largura_marca - ESPACO_RS - LARGURA_NUMERO - LARGURA_RS
 
-        def celula_de_valor(valor, quitada):
+        def celula_de_valor(valor, quitada, pendente=False):
+            if pendente:  # Etapa 1C (Obs. 15; V5 da 6.12): "Valor pendente", nunca "R$ 0,00"
+                return ft.Container(width=None, alignment=ft.Alignment.CENTER_RIGHT, data="f1_valor_pendente",
+                                    content=ft.Text(TEXTO_VALOR_PENDENTE, size=14, italic=True,
+                                                    color=cores.texto_secundario, no_wrap=True))
             numero = so_numero(valor)
             marca = (ft.Icon(ft.Icons.CHECK_CIRCLE, size=18, color=cores.controle_pago,
                              semantics_label="Quitada nesta fatura") if quitada else None)
@@ -10215,13 +10295,13 @@ def main(page: ft.Page):
             return ft.Row(tight=True, spacing=0, alignment=ft.MainAxisAlignment.END,
                           vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=areas)
 
-        def linha_compra(icone_ou_emoji, nome, chip, valor, quitada, menu, ao_clicar, data, dica=None):
+        def linha_compra(icone_ou_emoji, nome, chip, valor, quitada, menu, ao_clicar, data, dica=None, pendente=False):
             avatar = ft.Container(
                 width=36, height=36, border_radius=18, alignment=ft.Alignment.CENTER,
                 bgcolor=ft.Colors.with_opacity(0.10, cores.detalhes_icone),
                 content=ft.Text(icone_ou_emoji, size=18) if isinstance(icone_ou_emoji, str)
                 else ft.Icon(icone_ou_emoji, size=20, color=cores.texto_principal))
-            celula_valor = celula_de_valor(valor, quitada)
+            celula_valor = celula_de_valor(valor, quitada, pendente)
             if lista_larga:
                 conteudo = ft.Row(spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
                     coluna(ft.Row(spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
@@ -10241,7 +10321,9 @@ def main(page: ft.Page):
                         ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
                             ft.Container(expand=True, padding=ft.Padding(0, 2, 0, 0), data="f1_coluna_nome",
                                          content=nome),
-                            ft.Container(data="f1_coluna_valor", width=largura_estreita(valor), padding=ft.Padding(0, 2, 0, 0),
+                            ft.Container(data="f1_coluna_valor",
+                                         width=LARGURA_VALOR_PENDENTE if pendente else largura_estreita(valor),
+                                         padding=ft.Padding(0, 2, 0, 0),
                                          alignment=ft.Alignment.CENTER_RIGHT, content=celula_valor)]),
                         ft.Row(spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
                             ft.Container(expand=True, content=ft.Row(
@@ -10261,7 +10343,8 @@ def main(page: ft.Page):
             linhas_compras.append(linha_compra(
                 (cat or {}).get("icone") or ft.Icons.SHOPPING_CART_OUTLINED, nome,
                 chip_categoria(l["categoria_efetiva_id"], herdada=l["categoria_herdada"]), l["valor"], l["quitada"], acoes_da_compra(l),
-                lambda e, cid=l["id"]: mostrar_editar_compra(cid, mes_inicio), f"f1_compra_{l['id']}"))
+                lambda e, cid=l["id"]: mostrar_editar_compra(cid, mes_inicio), f"f1_compra_{l['id']}",
+                pendente=l["valor_pendente"]))
 
         # "Compras não detalhadas" (05/11; antes "+ <superconta>"): o saldo da
         # fatura ainda não identificado em compras. Só a apresentação mudou: o
@@ -10385,7 +10468,8 @@ def main(page: ft.Page):
                       on_click=lambda e: f1_excluir_superconta(superconta_id, competencia, sc["nome"], mes_inicio)),
         ])
         f1_exibir_detalhes(superconta_id, competencia, mes_inicio, [
-            cabecalho, identificacao, navegacao, linha_status, *conciliacao, grade, cartao_compras, resumo,
+            cabecalho, identificacao, navegacao, linha_status, *conciliacao, *aviso_pendentes, grade, cartao_compras,
+            resumo,
             historico, ft.Divider(color=cores.divisor), botoes], largo)
 
     def f1_cabecalho_em_uma_linha(largura):
@@ -10524,7 +10608,9 @@ def main(page: ft.Page):
             ao_concluir()
 
         mes = f1_nome_competencia(lancamento["competencia"]).lower()
-        identificacao = f"{lancamento['nome']}: {formatar_moeda(lancamento['valor'])} na fatura de {mes}"
+        identificacao = (f"{lancamento['nome']}: "
+                         f"{TEXTO_VALOR_PENDENTE if lancamento.get('valor_pendente') else formatar_moeda(lancamento['valor'])}"
+                         f" na fatura de {mes}")
         if parcelada and lancamento.get("parcela"):
             identificacao += f" ({texto_parcela(lancamento['parcela']).lower()})"
         elif serie:
@@ -10611,6 +10697,7 @@ def main(page: ft.Page):
                                    keyboard_type=ft.KeyboardType.NUMBER, color=cores.texto_principal,
                                    prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario),
                                    data="f1_valor_edicao_superconta", **f1_estilo(ft.Icons.PAYMENTS_OUTLINED))
+        f1_campo_monetario(campo_valor)  # Etapa 1C (Obs. 15.4): digitar substitui; formato do Sino ao sair
         vencimento_original = date.fromisoformat(f["data_vencimento"])
         data_escolhida = {"valor": vencimento_original}
         campo_data = ft.TextField(label="Data de vencimento da fatura", value=vencimento_original.strftime("%d/%m/%Y"),
@@ -10891,6 +10978,23 @@ def main(page: ft.Page):
             por = "mês" if tipo["tipo"] == "mensal" else "ano"
             termino = f1_termino_do_tipo(tipo)
             valor_txt = formatar_moeda(valor) if valor is not None else "o valor informado"
+            if tipo.get("variavel"):
+                # Etapa 1C (Obs. 15; F1-03/F1-04): valor VARIÁVEL -- só a primeira ocorrência tem valor; as
+                # seguintes entram com "Valor pendente" (contam zero até serem informadas). Nunca uma soma.
+                if termino is None:
+                    alcance = "sem término"
+                else:
+                    dia = supercontas.obter_superconta(superconta_id)["dia_vencimento"]
+                    n = len(database._gerar_datas_ocorrencias(
+                        tipo["tipo"], supercontas.data_da_fatura(dia, primeira), termino)) if termino >= primeira else 0
+                    alcance = (f"até a fatura de {f1_nome_competencia(termino).lower()} ({n} "
+                               f"{'ocorrência' if n == 1 else 'ocorrências'})")
+                return "Prévia da recorrência", [
+                    texto(f"Valor variável, a cada {por}, a partir da fatura de {mes}, {alcance}. {valor_txt} só "
+                          f"na fatura de {mes}.", data="f1_previa_variavel"),
+                    texto("As próximas ocorrências entram com “Valor pendente”: contam zero no total até você "
+                          "informar o valor de cada uma, e a fatura não pode ser quitada por inteiro enquanto isso. "
+                          "Não existe um total definido.", cor=cores.texto_secundario)]
             if termino is None:
                 return "Prévia da recorrência", [texto(
                     f"{valor_txt} por {por}, a partir da fatura de {mes}, sem término. Não é parcelamento: não "
@@ -10940,6 +11044,7 @@ def main(page: ft.Page):
             value=(campo_valor.value if campo_valor is not None else "") or "", hint_text="0,00",
             keyboard_type=ft.KeyboardType.NUMBER, color=cores.texto_principal, data="f1_valor_no_tipo",
             prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario), **f1_estilo(ft.Icons.PAYMENTS_OUTLINED))
+        f1_campo_monetario(campo_valor_tipo)
         campo_parcelas = ft.Dropdown(label="Em quantas vezes deseja parcelar?", color=cores.texto_principal,
                                      expand=True, value=str(rascunho["parcelas"]), data="f1_numero_de_parcelas",
                                      options=[ft.dropdown.Option(key=str(n), text=f"{n} vezes")
@@ -11112,8 +11217,13 @@ def main(page: ft.Page):
         page.overlay.append(seletor)
 
         def abrir(e):
+            # Etapa 1C (Observação 14): o limite é a data local de HOJE no momento em que o calendário abre
+            # (não a da abertura do formulário): dias, meses e anos depois dela ficam indisponíveis, também no
+            # modo de digitação ("Data fora do intervalo permitido."). Meses e anos anteriores continuam.
+            agora = date.today()
+            seletor.last_date = agora
             # O calendário não aceita um valor depois do último dia (hoje): uma data antiga futura abre em hoje.
-            seletor.value = min(data["valor"], hoje) if data["valor"] else None
+            seletor.value = min(data["valor"], agora) if data["valor"] else None
             page.show_dialog(seletor)
 
         def limpar(e):
@@ -11153,13 +11263,21 @@ def main(page: ft.Page):
                 "superconta." if categoria_sc else
                 "Sem categoria própria e superconta sem categoria: a compra fica em \"Sem categoria\".")
 
-    def f1_categoria_com_informacao(sc, campo_categoria):
-        """Categoria da compra com o "i" da herança ao lado (Etapa 1B: antes, uma nota embaixo). O "i"
-        fica fora do seletor para não abrir a lista ao ser tocado."""
-        return ft.Row(spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-            campo_categoria,
-            botao_informacao(f1_texto_heranca_categoria(sc), "Sobre a categoria da compra", "f1_info_categoria",
-                             "f1_informacao_compra")])
+    # Etapa 1C (Observação 13): espaço, a partir da borda direita do seletor, ocupado pelo ícone de abrir
+    # a lista (seta: 48 px) ou pela seta + lápis de Editar compra (~84 px). O "i" fica logo à esquerda dele.
+    F1_RECUO_INFO_SETA, F1_RECUO_INFO_SETA_E_LAPIS = 40, 80
+
+    def f1_categoria_com_informacao(sc, campo_categoria, recuo=None):
+        """Categoria da compra com o "i" da herança DENTRO da borda do seletor (Etapa 1C, Observação 13;
+        na 1B ficava ao lado). O "i" é um botão próprio sobreposto ao seletor (Stack), à esquerda da seta:
+        o toque nele mostra o texto e não chega ao seletor, então a lista não abre; o resto do campo abre a
+        lista como sempre. O seletor ocupa a largura toda, sem perder espaço para o "i"."""
+        recuo = F1_RECUO_INFO_SETA if recuo is None else recuo
+        return ft.Stack(data="f1_categoria_com_info", controls=[
+            ft.Row(controls=[campo_categoria]),
+            ft.Container(right=recuo, top=0, bottom=0, alignment=ft.Alignment.CENTER, content=botao_informacao(
+                f1_texto_heranca_categoria(sc), "Sobre a categoria da compra", "f1_info_categoria",
+                "f1_informacao_compra"))])
 
     def f1_faixa_da_compra(sc, f, competencia, modo="adicionar"):
         ultimo = (("Compras não detalhadas", f["nao_detalhado"]) if modo == "detalhar"
@@ -11230,6 +11348,7 @@ def main(page: ft.Page):
         campo_valor = ft.TextField(label="Valor da compra", hint_text="0,00", keyboard_type=ft.KeyboardType.NUMBER,
                                    color=cores.texto_principal, prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario),
                                    data="f1_valor_compra", **estilo_campo_criacao(ft.Icons.PAYMENTS_OUTLINED))
+        f1_campo_monetario(campo_valor)  # Etapa 1C (Obs. 15.4)
         campo_descricao = ft.TextField(label="Descrição (opcional)", hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres",
                                        multiline=True, min_lines=2, max_lines=8, color=cores.texto_principal,
                                        data="f1_descricao_compra", **estilo_campo_criacao(ft.Icons.NOTES))
@@ -11548,7 +11667,13 @@ def main(page: ft.Page):
         sc = supercontas.obter_superconta(superconta_id)
         f = supercontas.obter_fatura(superconta_id, competencia)
         parcelada = l["tipo"] == "parcelada"
-        valor_original = l["valor_total"] if parcelada else l["valor"]
+        # Etapa 1C (Obs. 15): ocorrência de valor variável ainda sem valor -- campo vazio com "Valor
+        # pendente" (padrão da edição oficial, V8 da 6.12); digitar um valor, inclusive 0,00, é informá-lo.
+        pendente = l["valor_pendente"]
+        # Série variável: alterar SÓ o valor vale só para esta fatura, sem o diálogo de escopo (ajuste C /
+        # D2 da 6.12: "Alterar só o valor numa série variável grava só aquela ocorrência").
+        variavel = l["variavel"]
+        valor_original = None if pendente else (l["valor_total"] if parcelada else l["valor"])
         meia = {"xs": 12, "sm": 6}
 
         def voltar():
@@ -11569,10 +11694,15 @@ def main(page: ft.Page):
         if parcelada:
             ajuda_valor = (f"{texto_parcela(l['parcela'])} nesta fatura: {formatar_moeda(l['valor'])}. Ao mudar o "
                            "total, o Resumo mostra como fica cada parcela.")
+        elif variavel:
+            ajuda_valor = ("Valor desta fatura. Informar ou mudar só o valor vale só para esta fatura; as outras "
+                           "mantêm o próprio valor ou continuam com “Valor pendente”. R$ 0,00 também é um valor.")
         elif l["tipo"] in ("mensal", "anual"):
             ajuda_valor = "Valor nesta fatura. Ao salvar, você escolhe se vale também para as próximas."
         campo_valor = ft.TextField(label=F1_ROTULO_VALOR[l["tipo"]],
-                                   value=f"{valor_original:.2f}".replace(".", ","), keyboard_type=ft.KeyboardType.NUMBER,
+                                   value="" if pendente else f"{valor_original:.2f}".replace(".", ","),
+                                   hint_text=TEXTO_VALOR_PENDENTE if pendente else None,
+                                   keyboard_type=ft.KeyboardType.NUMBER,
                                    color=cores.texto_principal, data="f1_valor_edicao_compra",
                                    prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario),
                                    **f1_estilo(ft.Icons.PAYMENTS_OUTLINED))
@@ -11595,7 +11725,7 @@ def main(page: ft.Page):
         # Etapa 1B (Observação 08): a herança da categoria fica no "i" ao lado do seletor (nas compras não
         # detalhadas, sem categoria editável, não há o "i").
         categoria_com_info = (ft.Row(controls=[campo_categoria]) if l["nao_detalhado"]
-                              else f1_categoria_com_informacao(sc, campo_categoria))
+                              else f1_categoria_com_informacao(sc, campo_categoria, F1_RECUO_INFO_SETA_E_LAPIS))
 
         def atualizar_nota_categoria():
             pass
@@ -11622,6 +11752,15 @@ def main(page: ft.Page):
                                       **f1_estilo(ft.Icons.CREDIT_CARD))
         erro = ft.Text("", color=cores.texto_erro, size=12)
         # Etapa 1B: a explicação do valor (parcelada/recorrente) fica no "i" do campo, antes do lápis.
+        f1_campo_monetario(campo_valor, aceita_zero=variavel)
+
+        def valor_do_campo():
+            """Valor digitado; numa pendente com o campo vazio, None (continua pendente). Série variável
+            aceita R$ 0,00 (valor conhecido)."""
+            if pendente and not (campo_valor.value or "").strip():
+                return None
+            return (parse_valor_informado if variavel else parse_valor)(campo_valor.value)
+
         campo_valor.suffix_icon = (ft.Row(tight=True, spacing=0, controls=[
             botao_informacao(ajuda_valor, "Sobre o valor da compra", "f1_info_valor_edicao", "f1_informacao_compra"),
             botao_lapis("Editar valor", focar(campo_valor))]) if ajuda_valor
@@ -11641,8 +11780,9 @@ def main(page: ft.Page):
         def atualizar_previa():
             """Prévia do novo valor (padrão do Resumo de Editar conta): o que muda
             nesta fatura e, na parcelada, em cada parcela. Nada é gravado."""
-            novo = parse_valor(campo_valor.value)
-            if novo is None or database.centavos_de(novo) == database.centavos_de(valor_original):
+            novo = valor_do_campo()
+            if novo is None or (valor_original is not None
+                                and database.centavos_de(novo) == database.centavos_de(valor_original)):
                 previa.visible = False
                 return
             previa.visible = True
@@ -11676,8 +11816,8 @@ def main(page: ft.Page):
                         data="f1_previa_dica_primeira", cor=cores.texto_secundario))
             else:
                 delta = database.centavos_de(novo) - database.centavos_de(l["valor"])
-                linhas.append(linha_previa(f"Nesta fatura: {formatar_moeda(l['valor'])} → {formatar_moeda(novo)}",
-                                           data="f1_previa_valor"))
+                linhas.append(linha_previa(f"Nesta fatura: {TEXTO_VALOR_PENDENTE if pendente else formatar_moeda(l['valor'])}"
+                                           f" → {formatar_moeda(novo)}", data="f1_previa_valor"))
                 if f["estimativa"]:
                     efeito = (f"Total previsto da fatura: {formatar_moeda(f['total'])} → "
                               f"{formatar_moeda(f['total'] + delta / 100)}")
@@ -11689,7 +11829,10 @@ def main(page: ft.Page):
                               f"As compras passariam do total da fatura em {formatar_moeda(-livre / 100)}: ao salvar, "
                               "o Sino pergunta o que fazer.")
                 linhas.append(linha_previa(efeito, data="f1_previa_fatura"))
-                if l["serie_id"] is not None:
+                if variavel:
+                    linhas.append(linha_previa("Vale só para esta fatura; as outras não mudam.",
+                                               cor=cores.texto_secundario, data="f1_previa_so_esta_fatura"))
+                elif l["serie_id"] is not None:
                     linhas.append(linha_previa("Ao salvar, você escolhe se vale só para este mês ou também para os "
                                                "próximos.", cor=cores.texto_secundario))
             linhas.append(linha_previa("Prévia. Nenhuma alteração foi salva.", cor=cores.texto_secundario))
@@ -11716,10 +11859,14 @@ def main(page: ft.Page):
         campo_categoria.on_select = ao_mudar_categoria
 
         def alteracoes():
-            valor = parse_valor(campo_valor.value)
+            valor = valor_do_campo()
+            if pendente:  # pendente: qualquer valor digitado é uma alteração; vazio continua pendente
+                mudou_valor = valor is not None or bool((campo_valor.value or "").strip())
+            else:
+                mudou_valor = valor is None or database.centavos_de(valor) != database.centavos_de(valor_original)
             return {
                 "nome": (campo_nome.value or "").strip() != l["nome"],
-                "valor": valor is None or database.centavos_de(valor) != database.centavos_de(valor_original),
+                "valor": mudou_valor,
                 "categoria": (int(campo_categoria.value) if campo_categoria.value else None) != categoria_original,
                 "descricao": limites.normalizar_descricao(campo_descricao.value)
                 != limites.normalizar_descricao(l["descricao"]),
@@ -11731,13 +11878,14 @@ def main(page: ft.Page):
 
         def salvar():
             nome = (campo_nome.value or "").strip()
-            valor = parse_valor(campo_valor.value)
+            valor = valor_do_campo()
             descricao = limites.normalizar_descricao(campo_descricao.value)
+            valor_vazio_pendente = pendente and not (campo_valor.value or "").strip()
             erro.value = (
                 "Digite um nome para a compra." if not nome else
                 erro_de_limite("nome_conta", nome, limites.LIMITE_NOME_CONTA)
                 or erro_de_limite("descricao", descricao, limites.LIMITE_DESCRICAO)
-                or ("Informe um valor válido." if valor is None else "")
+                or ("Informe um valor válido." if valor is None and not valor_vazio_pendente else "")
                 # Etapa 1B (Observação 10): só a data nova é conferida; uma data antiga fica como está.
                 or (f1_erro_da_data_da_compra(data_compra["valor"]) if alteracoes()["data"] else "")
             )
@@ -11762,20 +11910,24 @@ def main(page: ft.Page):
                 def salvo(efeitos):
                     antes = {"nome": l["nome"], "valor": valor_original, "categoria_id": categoria_original,
                              "descricao": l["descricao"], "data_compra": l["data_compra"]}
-                    depois = {"nome": nome, "valor": valor if mudou["valor"] else valor_original,
+                    depois = {"nome": nome, "valor": valor if mudou["valor"] and valor is not None else valor_original,
                               "categoria_id": categoria_id, "descricao": descricao,
                               "data_compra": extras.get("data_compra", l["data_compra"])}
                     f1_dialogo_alteracao_salva(f1_mensagem_da_edicao(
                         antes, depois, "o valor total" if parcelada else "o valor",
-                        escopo if pede_escopo else None, competencia, efeitos), voltar)
+                        escopo if pede_escopo or (variavel and mudou["valor"]) else None, competencia, efeitos),
+                        voltar)
 
                 f1_salvar_com_excedente(superconta_id, operacao, salvo, recusar)
 
             # Escopo: só para o que segue a série (nome, categoria, descrição e,
             # fora da parcelada, o valor). Novo total da parcelada e data da
             # compra valem para a compra inteira.
+            # Etapa 1C (Obs. 15.5; ajuste C da 6.12): numa série VARIÁVEL, informar ou mudar só o valor vale
+            # só para esta fatura -- sem o diálogo; com outro campo junto, o diálogo de sempre.
             pede_escopo = l["serie_id"] is not None and (
-                mudou["nome"] or mudou["categoria"] or mudou["descricao"] or (mudou["valor"] and not parcelada))
+                mudou["nome"] or mudou["categoria"] or mudou["descricao"]
+                or (mudou["valor"] and not parcelada and not variavel))
             if not pede_escopo:
                 gravar("em_diante" if parcelada else "somente")
                 return
@@ -11826,7 +11978,8 @@ def main(page: ft.Page):
         campo_valor.on_change = atualizar
         botao_salvar = f1_botao_principal("Salvar alterações", ft.Icons.SAVE_OUTLINED, salvar,
                                           {"xs": 8, "sm": 5, "md": 3}, data="f1_salvar_edicao_compra")
-        resumo_itens = [(ft.Icons.PAYMENTS_OUTLINED, "Nesta fatura", formatar_moeda(l["valor"]))]
+        resumo_itens = [(ft.Icons.PAYMENTS_OUTLINED, "Nesta fatura",
+                         TEXTO_VALOR_PENDENTE if pendente else formatar_moeda(l["valor"]))]
         if parcelada:
             resumo_itens.append((ft.Icons.LAYERS_OUTLINED, "Total da compra", formatar_moeda(l["valor_total"])))
         resumo_itens.append((ft.Icons.CREDIT_CARD, "Total da fatura", formatar_moeda(f["total"])))

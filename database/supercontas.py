@@ -44,6 +44,7 @@ Valores em reais (float, como em `contas`); comparações em centavos.
 """
 
 import contextvars
+import math
 import re
 import unicodedata
 from contextlib import contextmanager
@@ -204,6 +205,33 @@ def _validar_data_da_compra(data_iso):
             raise DataDaCompraFuturaError(hoje)
 
 
+class FaturaComValorPendenteError(SupercontaError):
+    """Etapa 1C (Observação 15; regra oficial R8 da 6.12, "pendente não é zero"): a fatura tem compras
+    recorrentes variáveis com "Valor pendente". Enquanto houver, ela não pode ser quitada por inteiro --
+    nem pelo "Marcar como paga", nem por um pagamento parcial que cubra todo o saldo conhecido."""
+
+    def __init__(self, nomes, parcial=False):
+        self.nomes = list(nomes)
+        lista = _lista_de_nomes(self.nomes)
+        quantidade = len(self.nomes)
+        if parcial:
+            texto = (f"Esta fatura tem {'1 compra' if quantidade == 1 else f'{quantidade} compras'} com valor "
+                     f"pendente ({lista}). Enquanto o valor não for informado, o pagamento parcial precisa ser "
+                     "menor que o saldo devedor conhecido. Nada foi registrado.")
+        else:
+            texto = (f"Esta fatura tem {'1 compra' if quantidade == 1 else f'{quantidade} compras'} com valor "
+                     f"pendente ({lista}). Informe {'esse valor' if quantidade == 1 else 'esses valores'} antes de "
+                     "quitar a fatura. Nada foi registrado.")
+        super().__init__(texto)
+
+
+def _lista_de_nomes(nomes):
+    nomes = [f"“{n}”" for n in nomes]
+    if len(nomes) <= 1:
+        return "".join(nomes)
+    return ", ".join(nomes[:-1]) + " e " + nomes[-1]
+
+
 class BancoDoPrototipoAnteriorError(RuntimeError):
     """Banco sem as tabelas da v12 (anterior à migração das Supercontas)."""
 
@@ -238,11 +266,23 @@ def _moeda(valor):
 
 
 def _validar_valor(valor, aceita_zero=False):
-    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+    """Valor em reais: número finito, >= 0 (0 só com `aceita_zero`) e com no máximo dois decimais.
+    Etapa 1C: NaN/infinito chegavam ao banco (IntegrityError / InvalidOperation) e valores com mais de
+    dois decimais (0,001; 12,345) eram gravados como estavam -- exibidos arredondados, a soma das linhas
+    deixava de bater com o total (duas compras de 0,005 = "R$ 0,01" cada e "R$ 0,01" no total)."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor):
         raise ValorInvalidoError()
     if valor < 0 or (valor == 0 and not aceita_zero):
         raise ValorInvalidoError()
+    if abs(valor * 100 - round(valor * 100)) > 1e-6:
+        raise ValorInvalidoError("Informe um valor com no máximo dois decimais.")
     return float(valor)
+
+
+def _validar_nome(nome, mensagem):
+    """Etapa 1C: nome obrigatório também na camada de dados (a tela já exigia; só espaços era aceito)."""
+    if not isinstance(nome, str) or not nome.strip():
+        raise ValorInvalidoError(mensagem)
 
 
 def _validar_competencia(competencia):
@@ -583,7 +623,10 @@ def obter_fatura(superconta_id, competencia):
     # ✓ (decisão 3, B3): só com a fatura INTEGRALMENTE quitada -- paga pelos
     # pagamentos oficiais e sem lançamentos acima do total (com excedente, o
     # pago não cobre todas as compras). Sinalização calculada, nunca gravada.
-    quitada = fatura is not None and not em_aberto and excedente == 0
+    # Etapa 1C (Obs. 15): compras recorrentes variáveis ainda sem valor ("Valor pendente", nunca R$ 0,00).
+    # Elas contam 0 no total (F1-04/F1-05), mas a fatura não está integralmente quitada enquanto houver.
+    compras_pendentes = [{"id": l["id"], "nome": l["nome"]} for l in lancamentos if l["valor_pendente"]]
+    quitada = fatura is not None and not em_aberto and excedente == 0 and not compras_pendentes
     for lancamento in lancamentos:
         if lancamento["serie_id"] is not None:
             lancamento.setdefault("parcela", db.obter_parcela(lancamento["serie_id"], lancamento["id"]))
@@ -605,6 +648,7 @@ def obter_fatura(superconta_id, competencia):
         "residuo": _reais(0 if estimativa else max(0, total - total_lancamentos)),
         "total_lancamentos": _reais(total_lancamentos), "excedente": _reais(excedente),
         "pendente_conciliacao": excedente > 0,
+        "compras_com_valor_pendente": compras_pendentes,
         # Pagamentos oficiais (só leitura aqui): total pago e saldo da fatura.
         "total_pago": _reais(pago), "saldo_devedor": _reais(max(0, total - pago)) if fatura is not None else _reais(total),
         "pago_parcialmente": em_aberto and pago > 0, "quitada": quitada,
@@ -685,12 +729,12 @@ def compras_futuras(superconta_id, competencia):
             compras[p["serie_id"]] = {
                 "serie_id": p["serie_id"], "nome": p["nome"], "tipo": "parcelada", "termino": None,
                 "proxima_competencia": p["competencia"], "valor_proximo": p["valor"], "parcela": p["parcela"],
-                "nao_detalhado": p["nao_detalhado"]}
+                "nao_detalhado": p["nao_detalhado"], "pendente": False}
     for r in recorrencias_futuras(superconta_id, competencia):
         compras[r["serie_id"]] = {
             "serie_id": r["serie_id"], "nome": r["nome"], "tipo": r["tipo"], "termino": r["termino"],
             "proxima_competencia": r["proxima_competencia"], "valor_proximo": r["valor_proxima"], "parcela": None,
-            "nao_detalhado": r["nao_detalhado"]}
+            "nao_detalhado": r["nao_detalhado"], "pendente": r["proxima_pendente"]}
     def ordem_do_nome(nome):  # "Água" junto de "Academia", não depois de "Z"
         return "".join(ch for ch in unicodedata.normalize("NFD", nome.casefold()) if not unicodedata.combining(ch))
 
@@ -723,7 +767,8 @@ def recorrencias_futuras(superconta_id, competencia):
             r = series[l["serie_id"]] = {
                 "serie_id": l["serie_id"], "nome": l["nome"], "tipo": l["tipo"], "termino": l["data_termino"],
                 "nao_detalhado": l["nao_detalhado"], "proxima_competencia": l["competencia"],
-                "valor_proxima": l["valor"], "ocorrencias": 0, "centavos": 0}
+                "valor_proxima": l["valor"], "proxima_pendente": l["valor_pendente"],  # Etapa 1C (Obs. 15)
+                "ocorrencias": 0, "centavos": 0}
         r["ocorrencias"] += 1
         r["centavos"] += _centavos(l["valor"])
     resultado = []
@@ -838,6 +883,7 @@ def criar_superconta(usuario_id, nome, total, data_vencimento, categoria_id=None
     """Superconta + a primeira fatura (competência do vencimento) com o valor
     inicial informado, que começa todo não detalhado. `categoria_id`: herdada
     por "+ <nome>" nos gráficos. Sem recorrência própria."""
+    _validar_nome(nome, "Digite um nome para a superconta.")
     descricao = limites.normalizar_descricao(descricao)
     db._validar_textos_conta(nome, descricao)
     total = _validar_valor(total)
@@ -897,6 +943,7 @@ def editar_superconta(superconta_id, competencia, nome, categoria_id=None, descr
     Não existe conversão de superconta em conta comum.
     """
     _validar_competencia(competencia)
+    _validar_nome(nome, "Digite um nome para a superconta.")
     descricao = limites.normalizar_descricao(descricao)
     db._validar_textos_conta(nome, descricao)
     if total is not None:
@@ -1015,12 +1062,32 @@ def conta_da_fatura(superconta_id, competencia):
     return conta_id
 
 
-def _exigir_pagavel(superconta_id, competencia):
+def _compras_com_valor_pendente(cursor, superconta_id, competencia):
+    """Etapa 1C (Obs. 15): [(conta_id, nome)] das compras da fatura com "Valor pendente"."""
+    return cursor.execute(
+        f"SELECT c.id, c.nome {_DE_LANCAMENTOS} AND substr(c.data_vencimento, 1, 7) = ? "
+        "AND c.id IN (SELECT conta_id FROM ocorrencias_valor_pendente) ORDER BY c.id",
+        (superconta_id, competencia)).fetchall()
+
+
+def _exigir_pagavel(superconta_id, competencia, valor_centavos=None):
+    """conta_id da fatura, se ela pode receber o pagamento: com conciliação pendente, nada; com compras
+    de "Valor pendente" (Etapa 1C, Obs. 15), nada que a quite por inteiro -- o "Marcar como paga"
+    (`valor_centavos` None) e o parcial que cubra todo o saldo conhecido são recusados."""
     def consulta(cursor):
         fatura = _fatura(cursor, superconta_id, competencia)
         if fatura is None:
             raise FaturaNaoEncontradaError()
         _exigir_conciliada(cursor, superconta_id, competencia, fatura[1])
+        pendentes = _compras_com_valor_pendente(cursor, superconta_id, competencia)
+        if pendentes:
+            nomes = [nome for _, nome in pendentes]
+            if valor_centavos is None:
+                raise FaturaComValorPendenteError(nomes)
+            valor = cursor.execute("SELECT valor FROM contas WHERE id = ?", (fatura[0],)).fetchone()[0]
+            saldo = _centavos(valor) - _pago_centavos(cursor, fatura[0])
+            if isinstance(valor_centavos, int) and not isinstance(valor_centavos, bool) and valor_centavos >= saldo:
+                raise FaturaComValorPendenteError(nomes, parcial=True)
         return fatura[0]
     return _ler(consulta)
 
@@ -1060,7 +1127,7 @@ def registrar_pagamento_da_fatura(superconta_id, competencia, valor_centavos, da
     nunca a uma compra (05/11). `descricao` opcional (0 a 30 caracteres), só
     informativa, gravada na mesma transação. Devolve a situação oficial."""
     descricao = normalizar_descricao_do_pagamento(descricao)
-    conta_id = _exigir_pagavel(superconta_id, competencia)
+    conta_id = _exigir_pagavel(superconta_id, competencia, valor_centavos)
     return pagamentos.registrar_pagamento_parcial(conta_id, valor_centavos, data_pagamento, saldo_esperado_centavos,
                                                   apos_inserir=_gravar_descricao(descricao))
 
@@ -1096,6 +1163,7 @@ def situacao_da_fatura(superconta_id, competencia):
         p["descricao"] = descricoes.get(p["id"])
     situacao["pendente_conciliacao"] = f["pendente_conciliacao"]
     situacao["quitada"] = f["quitada"]
+    situacao["compras_com_valor_pendente"] = f["compras_com_valor_pendente"]
     return situacao
 
 
@@ -1402,6 +1470,7 @@ def criar_lancamento(superconta_id, nome, valor, tipo, primeira_competencia, cat
         raise ValorInvalidoError("Só o detalhamento sem acréscimo exige caber no valor não detalhado.")
     valor, valores_parcelas, termino = _validar_compra(valor, tipo, primeira_competencia, parcelas, termino,
                                                        variavel)
+    _validar_nome(nome, "Digite um nome para a compra.")
     _validar_data_da_compra(data_compra)
     descricao = limites.normalizar_descricao(descricao)
     db._validar_textos_conta(nome, descricao)
@@ -1565,6 +1634,7 @@ def editar_lancamento(conta_id, escopo, nome, valor, categoria_id=None, descrica
     """
     if escopo not in ESCOPOS:
         raise ValorInvalidoError("Escolha \"Somente este mês\" ou \"Este mês em diante\".")
+    _validar_nome(nome, "Digite um nome para a compra.")
     lancamento = obter_lancamento(conta_id)
     if valor is not None:
         valor = _validar_valor(valor, aceita_zero=lancamento["variavel"])
