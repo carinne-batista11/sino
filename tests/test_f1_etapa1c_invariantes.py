@@ -11,6 +11,15 @@ recusada (ValueError: as recusas do Sino e da F1) não pode deixar NADA gravado.
 
 Quantidade: SINO_F1_SEMENTES (padrão 12) x SINO_F1_PASSOS (padrão 70) -- a suíte usa o padrão; as
 rodadas longas da auditoria usam valores maiores (ver o relatório da Etapa 1C).
+
+Decisões D1-D7 (13/11/2026): as verificações de cada operação seguem as regras novas --
+  D1 o saldo conhecido pode ser pago com compras pendentes (Paga, sem ✓); nunca pagamento de R$ 0,00;
+  D3 a primeira ocorrência variável pode ser R$ 0,00 (valor conhecido, não pendente);
+  D4 operação manual nunca cria excedente; com excedente, nenhuma operação quita a fatura;
+  D5 nenhuma operação muda ou exclui compra em competência protegida (registros de pagamento, ativos
+     ou estornados), salvo a edição "somente este mês" da própria compra; recusa = nada gravado;
+  D6 o novo total da parcelada nunca muda parcela protegida e soma exatamente o novo total;
+  D7 gráfico = totais (o não detalhado sem categoria em "Sem categoria").
 """
 
 import os
@@ -85,6 +94,24 @@ class Auditoria:
 
     def tem_registros(self, conta_id):
         return bool(self.q("SELECT 1 FROM pp_pagamentos WHERE conta_id = ? LIMIT 1", (conta_id,)))
+
+    def protegidas(self):
+        """{(sc, competência)} das faturas com registros de pagamento (ativos ou estornados) -- D5."""
+        return {(sc, comp) for conta_id, sc, comp, *_ in self.faturas() if self.tem_registros(conta_id)}
+
+    def compras_protegidas(self, exceto=()):
+        """{conta_id: linha} das compras em competências protegidas (D5), fora `exceto`."""
+        prot = self.protegidas()
+        pend = self.pendentes()
+        return {x[0]: tuple(x[1:]) + (x[0] in pend,) for x in self.lancamentos()
+                if (x[1], x[2]) in prot and x[0] not in exceto}
+
+    def exigir_protegidas_intactas(self, antes, descricao, exceto=()):
+        depois = self.compras_protegidas(exceto)
+        mudou = {k for k in antes if antes[k] != depois.get(k)}
+        if mudou:
+            self.t.fail(f"[semente {self.semente}] {descricao}: compra em competência protegida mudou ou saiu "
+                        f"(D5): {sorted(mudou)}\nhistórico: {self.historico[-8:]}")
 
     def excedentes(self):
         saida = set()
@@ -233,8 +260,11 @@ class Auditoria:
         extra = {}
         if tipo == "parcelada":
             extra["parcelas"] = self.r.choice([2, 3, 5, 12, 36])
+        valor = self.valor()
         if tipo in ("mensal", "anual"):
             extra["variavel"] = self.r.random() < 0.5
+            if extra["variavel"] and self.r.random() < 0.2:
+                valor = 0.0  # D3: R$ 0,00 informado na primeira ocorrência
             if self.r.random() < 0.6:
                 extra["termino"] = self.r.choice(COMPETENCIAS[3:])
         comp = self.r.choice(COMPETENCIAS)
@@ -244,9 +274,11 @@ class Auditoria:
         if self.r.random() < 0.3:
             extra["data_compra"] = self.r.choice(["2026-08-31", "2026-09-15", "2026-02-28", None])
         funcao = supercontas.adicionar_compra if modo == "adicionar" else supercontas.detalhar_compra
-        funcao(sc, f"Compra {self.r.randint(1, 999)}", self.valor(), tipo, comp,
-               categoria_id=self.r.choice(self.cats + [None]), **extra)
-        return f"compra {modo} {tipo} {comp} {extra}"
+        primeira = funcao(sc, f"Compra {self.r.randint(1, 999)}", valor, tipo, comp,
+                          categoria_id=self.r.choice(self.cats + [None]), **extra)
+        if valor == 0.0 and primeira in self.pendentes():
+            self.t.fail(f"[semente {self.semente}] R$ 0,00 informado virou pendente (D3)")
+        return f"compra {modo} {tipo} {comp} valor={valor} {extra}"
 
     def op_editar(self):
         l = self.escolher_lancamento()
@@ -258,25 +290,25 @@ class Auditoria:
             valor = 0.0
         nome = lanc["nome"] if self.r.random() < 0.6 else lanc["nome"][:20] + " b"
         categoria = lanc["categoria_id"] if self.r.random() < 0.7 else self.r.choice(self.cats + [None])
-        # Proteção F1-11: compras da mesma série em competências protegidas (fora a selecionada) não mudam.
-        protegidas = supercontas._ler(lambda cur: supercontas._competencias_protegidas(cur, lanc["superconta_id"]))
-        antes = {x[0]: x[3:9] for x in self.lancamentos(lanc["superconta_id"])
-                 if x[4] is not None and x[4] == lanc["serie_id"] and x[2] in protegidas and x[0] != cid}
+        # D5: só a própria compra, em "somente este mês" (ou compra única), pode mudar numa competência
+        # protegida; "em diante" que alcançaria uma protegida é recusado inteiro. D6: parcela protegida
+        # nunca muda com o novo total.
+        individual = escopo == "somente" or lanc["serie_id"] is None
+        antes = self.compras_protegidas(exceto=(cid,) if individual else ())
         supercontas.editar_lancamento(cid, escopo, nome, valor, categoria, lanc["descricao"])
-        depois = {x[0]: x[3:9] for x in self.lancamentos(lanc["superconta_id"]) if x[0] in antes}
-        if lanc["tipo"] != "parcelada" and antes != depois:
-            self.t.fail(f"[semente {self.semente}] edição {escopo} mudou compra em competência protegida: "
-                        f"{antes} -> {depois}")
-        if lanc["tipo"] == "parcelada":
-            mudou = {k for k in antes if antes[k][0] != depois.get(k, (None,))[0]}
-            if mudou:
-                self.t.fail(f"[semente {self.semente}] novo total mudou parcela protegida {mudou}")
+        self.exigir_protegidas_intactas(antes, f"editar {cid} {escopo}", exceto=(cid,) if individual else ())
+        if lanc["tipo"] == "parcelada" and valor is not None:
+            soma = sum(c(v) for (v,) in self.q("SELECT valor FROM contas WHERE serie_id = ?", (lanc["serie_id"],)))
+            if soma != c(valor):
+                self.t.fail(f"[semente {self.semente}] novo total {valor} da parcelada: parcelas somam {soma} (D6)")
         return f"editar {cid} {lanc['tipo']} {escopo} valor={valor}"
 
     def op_excluir(self):
         l = self.escolher_lancamento()
         escopo = self.r.choice(["somente", "em_diante"])
+        antes = self.compras_protegidas()
         supercontas.excluir_lancamento(l[0], escopo)
+        self.exigir_protegidas_intactas(antes, f"excluir {l[0]} {escopo}")
         return f"excluir {l[0]} {escopo}"
 
     def op_cancelar(self):
@@ -285,7 +317,9 @@ class Auditoria:
         if not parceladas:
             return "cancelar (nenhuma)"
         l = self.r.choice(parceladas)
+        antes = self.compras_protegidas()
         supercontas.cancelar_parcelada(l[0])
+        self.exigir_protegidas_intactas(antes, f"cancelar {l[0]}")
         return f"cancelar {l[0]}"
 
     def op_encerrar(self):
@@ -294,7 +328,9 @@ class Auditoria:
         if not series:
             return "encerrar (nenhuma)"
         l = self.r.choice(series)
+        antes = self.compras_protegidas()
         supercontas.encerrar_lancamento(l[0])
+        self.exigir_protegidas_intactas(antes, f"encerrar {l[0]}")
         return f"encerrar {l[0]}"
 
     def op_total(self):
@@ -326,16 +362,18 @@ class Auditoria:
             return "pagar (sem fatura)"
         conta_id, sc, comp, _, valor, status = self.r.choice(faturas)
         f = supercontas.obter_fatura(sc, comp)
-        tinha_pendente = bool(f["compras_com_valor_pendente"])
+        tinha_excedente = f["pendente_conciliacao"]
         if self.r.random() < 0.5:
             supercontas.marcar_fatura_como_paga(sc, comp)
             acao = "marcar"
         else:
-            centavos = self.r.choice([1, 100, max(1, c(f["saldo_devedor"]) // 2), c(f["saldo_devedor"]), 0])
+            centavos = self.r.choice([1, 100, max(1, c(f["saldo_devedor"]) // 2), c(f["saldo_devedor"]),
+                                      max(1, c(f["saldo_devedor"]) - 1), 0])
             supercontas.registrar_pagamento_da_fatura(sc, comp, centavos)
             acao = f"parcial {centavos}"
-        if tinha_pendente and self.faturas_status(conta_id) == "pago":
-            self.t.fail(f"[semente {self.semente}] fatura {sc}/{comp} quitada com compra pendente ({acao})")
+        # D4 (7.3/7.5): com compras acima do total, nenhuma operação quita a fatura (nem a D1 contorna).
+        if tinha_excedente and status != "pago" and self.faturas_status(conta_id) == "pago":
+            self.t.fail(f"[semente {self.semente}] fatura {sc}/{comp} quitada com compras acima do total ({acao})")
         return f"pagar {sc} {comp} {acao}"
 
     def faturas_status(self, conta_id):
@@ -372,7 +410,12 @@ class Auditoria:
             return "excluir_superconta (sem fatura)"
         comp = self.r.choice(comps)
         escopo = self.r.choice(["somente", "em_diante"])
+        protegidas = self.protegidas()
+        antes = self.compras_protegidas()
         supercontas.excluir_superconta(sc, comp, escopo)
+        self.exigir_protegidas_intactas(antes, f"excluir_superconta {sc} {comp} {escopo}")
+        if not protegidas <= self.protegidas():
+            self.t.fail(f"[semente {self.semente}] excluir_superconta apagou fatura com registros (D5)")
         return f"excluir_superconta {sc} {comp} {escopo}"
 
     def op_gerar(self):

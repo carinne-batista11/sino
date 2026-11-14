@@ -4691,7 +4691,6 @@ def _transformar_em_recorrente_no_cursor(cursor, conta_id, frequencia, data_term
 #  séries) não aparecem sozinhas -- aparece a fatura, uma linha de `contas` por
 #  superconta e competência. Sem superconta nenhuma, os filtros não tiram nada.
 # ------------------------------------------------------------------
-COR_F1_NAO_DETALHADO = "#546E7A"  # fatia "<superconta> (sem detalhamento)" do Gráfico
 
 
 def _f1_sql(cursor, coluna_id="contas.id"):
@@ -4971,11 +4970,13 @@ def gastos_por_categoria(usuario_id, inicio, fim):
     compras detalhadas, pelas categorias delas (mês da fatura; sem categoria
     própria, pela categoria da superconta -- herança dinâmica; superconta também
     sem categoria: "Sem categoria"), e o restante de cada fatura (total em vigor -
-    compras detalhadas) soma na CATEGORIA DA SUPERCONTA (alternativa b). Superconta
-    sem categoria: o restante forma "<superconta> (sem detalhamento)", com
-    `categoria_id` "f1-superconta-<id>". Valores pendentes contam 0 (F1-04). A soma
-    é igual ao total do período, exceto numa fatura com compras acima do total
-    informado, em que as compras aparecem pelo valor real e o total não sobe sozinho.
+    compras detalhadas) soma na CATEGORIA DA SUPERCONTA (alternativa b). D7 (13/11/2026):
+    superconta sem categoria -> o restante soma em "Sem categoria" (`categoria_id` None),
+    junto das contas e compras sem categoria, num único item (antes era uma fatia
+    "<superconta> (sem detalhamento)"). Restante zero não forma item. Valores pendentes
+    contam 0 (F1-04). A soma é igual ao total do período, exceto numa fatura com compras
+    acima do total informado (D4: só por ocorrência gerada depois), em que as compras
+    aparecem pelo valor real e o total não sobe sozinho.
     """
     conexao = conectar()
     try:
@@ -5038,14 +5039,10 @@ def gastos_por_categoria(usuario_id, inicio, fim):
         restante = round(total - detalhados.get((superconta_id, competencia), 0), 2)
         if restante <= 0:
             continue
-        if categoria_id is not None:
-            chave, novo = categoria_id, {"categoria_id": categoria_id, "nome": nome_cat, "icone": icone_cat,
-                                         "cor": cor_cat, "total": 0}
-        else:
-            chave = f"f1-superconta-{superconta_id}"
-            novo = {"categoria_id": chave, "nome": f"{nome} (sem detalhamento)", "icone": "➕",
-                    "cor": COR_F1_NAO_DETALHADO, "total": 0}
-        item = por_categoria.setdefault(chave, novo)
+        # D7: a categoria da superconta; sem categoria, "Sem categoria" (o mesmo item das contas sem categoria).
+        novo = {"categoria_id": categoria_id, "nome": nome_cat if categoria_id is not None else "Sem categoria",
+                "icone": icone_cat, "cor": cor_cat, "total": 0}
+        item = por_categoria.setdefault(categoria_id, novo)
         if item is novo:
             itens.append(item)
         item["total"] = round(item["total"] + restante, 2)

@@ -57,11 +57,12 @@ class TestPendenteNaoEZeroNosPagamentos(TesteSupercontas):
         self.assertTrue([l for l in f["lancamentos"] if l["valor_pendente"]])  # não some dos Detalhes
         self.assertFalse(f["quitada"])
 
-    def test_nao_quita_nem_registra_zero(self):
+    def test_nao_quita_nem_registra_zero(self):  # D1 (4.4): total conhecido R$ 0,00
         antes = self.consultar("SELECT * FROM pp_pagamentos")
         with self.assertRaises(supercontas.FaturaComValorPendenteError) as ctx:
             supercontas.marcar_fatura_como_paga(self.nubank, "2026-10")
         self.assertIn("“Luz”", str(ctx.exception))
+        self.assertIn("ainda não tem valor conhecido a pagar", str(ctx.exception))
         self.assertIn("Nada foi registrado", str(ctx.exception))
         for centavos in (0, 1, 100):
             with self.assertRaises((supercontas.FaturaComValorPendenteError, pagamentos.PagamentoError)):
@@ -70,37 +71,38 @@ class TestPendenteNaoEZeroNosPagamentos(TesteSupercontas):
         self.assertEqual(self.fatura("2026-10")["status"], "pendente")
 
     def test_fatura_com_conhecidos_e_pendentes(self):
-        """Valores conhecidos + pendente: parcial positivo menor que o saldo vale (mecanismo oficial);
-        o que cobriria todo o saldo e o "Marcar como paga" não (não é quitação integral)."""
+        """D1 (13/11/2026; substitui o bloqueio da Etapa 1C): com valor pendente, o saldo CONHECIDO pode ser
+        pago, em partes até o saldo (inclusive igual); a fatura fica Paga, sem ✓, e a pendência continua."""
         supercontas.adicionar_compra(self.nubank, "Padaria", 50.0, "unica", "2026-10")
         f = self.fatura("2026-10")
         self.assertEqual((f["total"], f["saldo_devedor"]), (50.0, 50.0))
         supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-10", 3000)
         self.assertEqual(self.fatura("2026-10")["status"], "pendente")
-        with self.assertRaises(supercontas.FaturaComValorPendenteError) as ctx:
-            supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-10", 2000)  # = saldo: quitaria
-        self.assertIn("menor que o saldo", str(ctx.exception))
-        with self.assertRaises(supercontas.FaturaComValorPendenteError):
-            supercontas.marcar_fatura_como_paga(self.nubank, "2026-10")
-        self.assertEqual(self.registros_de_pagamento(self.conta_da_fatura("2026-10")), 1)
-        # Informado o valor (F1-06), a fatura sobe, os pagamentos ficam e ela pode ser quitada.
+        supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-10", 2000)  # = saldo: completa o conhecido
+        f = self.fatura("2026-10")
+        self.assertEqual((f["status"], f["total_pago"], f["quitada"], len(f["compras_com_valor_pendente"])),
+                         ("pago", 50.0, False, 1))
+        self.assertFalse(supercontas.marcar_fatura_como_paga(self.nubank, "2026-10"))  # nada a duplicar
+        self.assertEqual(self.registros_de_pagamento(self.conta_da_fatura("2026-10")), 2)
+        # Informado o valor (F1-06/D1 4.5), a fatura sobe, os pagamentos ficam e ela pode ser quitada.
         supercontas.editar_lancamento(self.ids_da_luz()["2026-10"], "somente", "Luz", 120.0)
         f = self.fatura("2026-10")
-        self.assertEqual((f["total"], f["total_pago"], f["saldo_devedor"], f["compras_com_valor_pendente"]),
-                         (170.0, 30.0, 140.0, []))
+        self.assertEqual((f["total"], f["total_pago"], f["saldo_devedor"], f["compras_com_valor_pendente"], f["status"]),
+                         (170.0, 50.0, 120.0, [], "pendente"))
         self.assertTrue(supercontas.marcar_fatura_como_paga(self.nubank, "2026-10"))
         f = self.fatura("2026-10")
         self.assertEqual((f["status"], f["total_pago"], f["quitada"]), ("pago", 170.0, True))
 
-    def test_total_informado_com_pendente_tambem_nao_quita(self):
+    def test_total_informado_com_pendente_quita_o_total_informado(self):  # D1 (4.1)
         supercontas.definir_total(self.nubank, "2026-11", 300.0)
-        with self.assertRaises(supercontas.FaturaComValorPendenteError):
-            supercontas.marcar_fatura_como_paga(self.nubank, "2026-11")
-        with self.assertRaises(supercontas.FaturaComValorPendenteError):
-            supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-11", 30000)
-        supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-11", 29999)  # parcial de verdade
+        self.assertTrue(supercontas.marcar_fatura_como_paga(self.nubank, "2026-11"))
         f = self.fatura("2026-11")
-        self.assertEqual((f["status"], f["saldo_devedor"]), ("pendente", 0.01))
+        self.assertEqual((f["status"], f["total_pago"], f["saldo_devedor"], f["quitada"]), ("pago", 300.0, 0.0, False))
+        self.assertEqual(len(f["compras_com_valor_pendente"]), 1)
+        # Informado um valor que cabe no total informado: a fatura continua paga; o ✓ volta.
+        supercontas.editar_lancamento(self.ids_da_luz()["2026-11"], "somente", "Luz", 90.0)
+        f = self.fatura("2026-11")
+        self.assertEqual((f["status"], f["total"], f["quitada"]), ("pago", 300.0, True))
 
     def test_situacao_e_a_fatura_sem_pendente_nao_mudam(self):
         self.assertEqual(self.fatura()["compras_com_valor_pendente"], [])
@@ -164,7 +166,15 @@ class TestPendenteNasListas(TesteSupercontas):
             "SELECT id, valor_centavos, data_pagamento FROM pp_pagamentos ORDER BY id DESC LIMIT 1")[0]
         pagamentos.estornar_pagamento(pid, (valor, data))
         brinde = self.consultar("SELECT id FROM contas WHERE nome = 'Brinde'")[0][0]
-        supercontas.excluir_lancamento(brinde)
+        with self.assertRaises(supercontas.HistoricoProtegidoError):  # D5: o estorno também protege
+            supercontas.excluir_lancamento(brinde)
+        # PREPARAÇÃO (dados gravados antes da D5): a compra já tinha saído dessa fatura.
+        conexao = db.conectar()
+        with conexao:
+            conexao.execute("DELETE FROM f1_lancamentos WHERE conta_id = ?", (brinde,))
+            conexao.execute("DELETE FROM contas WHERE id = ?", (brinde,))
+        conexao.close()
+        supercontas.sincronizar(self.nubank)
         fatura = supercontas.conta_da_fatura(self.nubank, "2026-10")
         with mock.patch.object(db.date, "hoje", date(2026, 10, 25)):
             self.assertNotIn(fatura, [c["id"] for c in db.listar_contas_atrasadas(self.usuario)])
@@ -292,41 +302,39 @@ class TestObservacao15Telas(BaseVariavel):
         self.assertIsNotNone(aviso)
         texto = " ".join(self.textos(pagina, aviso))
         self.assertIn("“Luz do sítio”", texto)
-        self.assertIn("não pode ser quitada por inteiro", texto)
+        self.assertIn("A fatura pode ser paga pelo total conhecido; a pendência continua", texto)  # D1
         linha = self.por_data(pagina, f"f1_compra_{self.luz_ids['2026-10']}")
         self.assertIsNotNone(self.por_data(pagina, "f1_valor_pendente", raiz=linha))
         self.assertIn("Valor pendente", self.textos(pagina, linha))
         self.assertNotIn("R$ 0,00", " ".join(self.textos(pagina, linha)))
         self.assertIn("+1 compra com valor pendente", " ".join(self.textos(pagina, self.por_data(pagina, "f1_cartao_total"))))
 
-    def test_marcar_como_paga_e_parcial_recusados_sem_gravar(self):
+    def test_marcar_como_paga_oferece_pagar_o_total_conhecido_ou_verificar(self):  # D1 (4.1)
         pagina = self.abrir()
         self.ir_para(pagina, "2026-10")
         antes = db.conectar().execute("SELECT COUNT(*) FROM pp_pagamentos").fetchone()[0]
         self.clicar(pagina, self.por_data(pagina, "f1_marcar_como_paga"))
         dialogo = self.dialogo(pagina)
-        self.assertIn("Compras com valor pendente", self.textos(pagina, dialogo))
-        self.assertIsNone(self.por_data(pagina, "f1_dialogo_pagamento_integral"))  # não abre "Pagar R$ 0,00"
+        self.assertEqual(dialogo.data, "f1_dialogo_pagamento_integral")
+        self.assertIsNotNone(self.por_data(pagina, "f1_aviso_pagamento_com_pendente", raiz=dialogo))
+        self.assertEqual([a.content for a in dialogo.actions],
+                         ["Cancelar", "Verificar valor pendente", "Pagar total da fatura — R$\u00a0140,00"])
         self.assertEqual(db.conectar().execute("SELECT COUNT(*) FROM pp_pagamentos").fetchone()[0], antes)
 
-    def test_parcial_com_conhecidos_e_pendente_limita_abaixo_do_saldo(self):
+    def test_parcial_com_conhecidos_e_pendente_vai_ate_o_saldo(self):
         pagina = self.abrir()
         self.ir_para(pagina, "2026-10")  # estimativa: TV 100 + Assinaturas 40 (conhecidas) + Luz pendente
         saldo = supercontas.situacao_da_fatura(self.sc, "2026-10")["saldo_centavos"]
         self.clicar(pagina, self.por_data(pagina, "f1_pagamento_parcial"))
         dialogo = self.dialogo(pagina)
         campo = next(c for c, _ in percorrer_dialogo(dialogo) if isinstance(c, ft.TextField) and c.label == "Valor a pagar")
-        self.assertIn("há compras com valor pendente", campo.helper)
-        self.assertIn(main.formatar_moeda((saldo - 1) / 100), campo.helper)
-        antes = db.conectar().execute("SELECT COUNT(*) FROM pp_pagamentos").fetchone()[0]
+        # D1 (4.3): o máximo é o saldo conhecido (o oficial), inclusive igual; sem o motivo da Etapa 1C.
+        self.assertNotIn("há compras com valor pendente", campo.helper or "")
+        self.assertIn(main.formatar_moeda(saldo / 100), campo.helper)
         campo.value = main.formatar_moeda(saldo / 100)[3:]
         self.clicar(pagina, self.botao(pagina, "Registrar pagamento", raiz=dialogo))
-        self.assertIn("valor máximo agora", " ".join(self.textos(pagina, dialogo)).lower())
-        self.assertEqual(db.conectar().execute("SELECT COUNT(*) FROM pp_pagamentos").fetchone()[0], antes)
-        campo.value = "10,00"
-        self.clicar(pagina, self.botao(pagina, "Registrar pagamento", raiz=dialogo))
         f = supercontas.obter_fatura(self.sc, "2026-10")
-        self.assertEqual((f["total_pago"], f["status"]), (10.0, "pendente"))
+        self.assertEqual((f["total_pago"], f["status"], f["quitada"]), (saldo / 100, "pago", False))
 
     def test_fatura_so_com_pendente_nao_abre_pagamento_de_zero(self):
         pagina = self.abrir()
@@ -410,9 +418,18 @@ class TestObservacao15Telas(BaseVariavel):
                   and c.data in ("linha_conta", "linha_conta_empilhada")
                   and "Conta de água" in self.textos(pagina, c)]
         self.assertTrue(linhas)
+        antes = self.consultar("SELECT COUNT(*) FROM pp_pagamentos")[0][0]
         for linha in linhas:
             self.assertIn("Valor pendente", self.textos(pagina, linha))
-            self.assertIsNotNone(self.por_data(pagina, "pagamento_bloqueado_valor_pendente", raiz=linha))
+            # D1 (4.4): o botão abre só "Verificar valor pendente" -- nunca um pagamento de R$ 0,00.
+            self.assertIsNone(self.por_data(pagina, "pagamento_bloqueado_valor_pendente", raiz=linha))
+        botao = next(c for c, _ in percorrer_dialogo(linhas[0]) if isinstance(c, ft.IconButton)
+                     and getattr(c.icon, "semantics_label", "").startswith("Marcar Conta de água"))
+        self.clicar(pagina, botao)
+        dialogo = self.dialogo(pagina)
+        self.assertEqual(dialogo.data, "f1_dialogo_so_verificar")
+        self.assertEqual([a.content for a in dialogo.actions], ["Cancelar", "Verificar valor pendente"])
+        self.assertEqual(self.consultar("SELECT COUNT(*) FROM pp_pagamentos")[0][0], antes)
 
 
 class TestPreviaDaCompraVariavel(Base):

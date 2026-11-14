@@ -238,20 +238,26 @@ class TestPagamentosNosDetalhes(TesteF1Interface):
         self.assertEqual(len(marcas), 3)  # as três compras; "+ superconta" não leva ✓
         self.assertIsNotNone(self.botao(pagina, "Desmarcar como paga"))
 
-    def test_conciliacao_pendente_bloqueia_e_acrescentar_resolve(self):
+    def test_compras_acima_do_total_bloqueiam_a_quitacao_e_o_total_se_revisa_em_editar_superconta(self):
+        # D4 (7.2/7.3; substitui "Acrescentar a diferença ao total").
         pagina = self.abrir()
-        criar_lancamento_prototipo(self.sc, "Show", 300.0, "unica", "2026-09")  # 840 > 800
+        criar_lancamento_prototipo(self.sc, "Show", 300.0, "unica", "2026-09")  # 840 > 800 (só por geração)
         self.abrir_detalhes(pagina)
-        self.assertIsNotNone(self.por_data(pagina, "f1_aviso_conciliacao"))
-        for data in ("f1_marcar_como_paga", "f1_pagamento_parcial"):
-            self.clicar(pagina, self.por_data(pagina, data))
-            self.assertEqual(self.dialogo(pagina).title.value, "Fatura pendente de conciliação")
-            self.fechar_dialogos(pagina)
+        aviso = self.por_data(pagina, "f1_aviso_conciliacao")
+        self.assertIn("pagamentos parciais menores que o saldo continuam possíveis", " ".join(self.textos(pagina, aviso)))
+        self.assertIsNone(self.botao(pagina, "Acrescentar a diferença ao total"))
+        self.clicar(pagina, self.por_data(pagina, "f1_marcar_como_paga"))
+        self.assertEqual(self.dialogo(pagina).title.value, "Compras acima do total")
+        self.fechar_dialogos(pagina)
+        self.clicar(pagina, self.por_data(pagina, "f1_pagamento_parcial"))  # parcial: até o saldo - R$ 0,01
+        campo = next(c for c, _ in percorrer_com_fundo(self.dialogo(pagina), "#000000")
+                     if isinstance(c, ft.TextField) and c.label == "Valor a pagar")
+        self.assertEqual(campo.helper, "Valor máximo: R$ 799,99 (há compras acima do total informado)")
+        self.fechar_dialogos(pagina)
         self.assertEqual(self.registros_de_pagamento(), 0)
-        self.clicar(pagina, self.botao(pagina, "Acrescentar a diferença ao total"))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Acrescentar"))
-        self.assertIsNone(self.por_data(pagina, "f1_aviso_conciliacao"))
-        self.assertEqual(self.por_data(pagina, "f1_total_da_fatura").value, "R$ 840,00")
+        self.clicar(pagina, self.por_data(pagina, "f1_editar_total_excedente"))
+        self.assertIsNotNone(self.por_data(pagina, "f1_valor_edicao_superconta"))  # Editar superconta
+        self.assertEqual(supercontas.obter_fatura(self.sc, "2026-09")["total"], 800.0)  # nada mudou sozinho
 
     def test_acao_rapida_de_inicio_usa_a_f1(self):
         pagina = self.abrir()
@@ -274,7 +280,7 @@ class TestPagamentosNosDetalhes(TesteF1Interface):
         botao = next(c for c in self.todos(pagina) if isinstance(c, ft.IconButton)
                      and getattr(c.icon, "semantics_label", "").startswith("Marcar Cartão do Nubank"))
         self.clicar(pagina, botao)
-        self.assertEqual(self.dialogo(pagina).title.value, "Fatura pendente de conciliação")
+        self.assertEqual(self.dialogo(pagina).title.value, "Compras acima do total")  # D4 (7.3)
         self.assertEqual(self.registros_de_pagamento(), 0)
 
 
@@ -544,7 +550,7 @@ class TestExclusoes(TesteF1Interface):
         self.clicar(pagina, self.por_data(pagina, "f1_excluir_superconta"))
         dialogo = self.dialogo(pagina)
         # F1 sobre a 6.13.1: outubro tem parcela da TV -- "Somente este mês" excluiria uma parcela sozinha
-        # (F1-14): indisponível, com o motivo (pendente de autorização).
+        # (F1-14): indisponível, com o motivo e a orientação (C3: recusa definitiva).
         self.assertEqual([a.content for a in dialogo.actions], ["Cancelar", "Este mês em diante"])
         self.assertIsNotNone(self.por_data(pagina, "f1_aviso_exclusao_pendente", raiz=dialogo))
         self.clicar(pagina, self.botao_no_dialogo(pagina, "Este mês em diante"))
@@ -555,10 +561,13 @@ class TestExclusoes(TesteF1Interface):
         supercontas.registrar_pagamento_da_fatura(self.sc, "2026-09", 1000)
         self.abrir_detalhes(pagina)
         self.clicar(pagina, self.por_data(pagina, "f1_excluir_superconta"))
-        # F1 sobre a 6.13.1: o protótipo avisava que os pagamentos iriam junto; agora a exclusão de fatura
-        # com registros de pagamento está pendente de autorização -- sem botão, com o motivo.
+        # D5 (13/11/2026): fatura com registros de pagamento no alcance -- recusa definitiva, com o motivo
+        # e sem botão (antes: "pendente de autorização").
         dialogo = self.dialogo(pagina)
-        self.assertIsNotNone(self.por_data(pagina, "f1_aviso_exclusao_pendente", raiz=dialogo))
+        for escopo in ("somente", "em_diante"):
+            aviso = self.por_data(pagina, f"f1_aviso_exclusao_protegida_{escopo}", raiz=dialogo)
+            self.assertIn("pagamentos registrados", " ".join(self.textos(pagina, aviso)))
+        self.assertIsNone(self.por_data(pagina, "f1_aviso_exclusao_pendente", raiz=dialogo))
         self.assertEqual([a.content for a in dialogo.actions], ["Cancelar"])
 
     def test_excluir_compra_parcelada_pela_lixeira(self):
@@ -823,12 +832,12 @@ class TestAdicionarEDetalharNaTela(TesteF1Interface):
     def contar(self, nome):
         return self.consultar("SELECT COUNT(*) FROM contas WHERE nome = ?", (nome,))[0][0]
 
-    def test_detalhar_acima_do_disponivel_oferece_revisar_ou_adicionar_como_nova(self):  # 05/11
+    def test_detalhar_acima_do_disponivel_so_oferece_revisar(self):  # 05/11; D4 (13/11): sem "Adicionar como nova"
         pagina = self.abrir()
         self.abrir_detalhar(pagina)
         self.preencher(pagina, "Feira", "350,00")
         self.assertIn("A compra é maior que as compras não detalhadas desta fatura (R$ 260,00). Detalhar não "
-                      "aumenta o total: revise o valor ou, ao salvar, registre como uma nova compra.",
+                      "aumenta o total: corrija o valor ou, se o total da fatura mudou, revise-o em Editar superconta.",
                       self.textos(pagina, self.por_data(pagina, "f1_efeito_na_fatura")))
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
         dialogo = self.dialogo(pagina)
@@ -836,7 +845,7 @@ class TestAdicionarEDetalharNaTela(TesteF1Interface):
         self.assertEqual(dialogo.title.value, "Valor maior que o total da fatura")
         self.assertIn("Esta fatura possui R$ 260,00 em compras não detalhadas, mas a compra informada é de "
                       "R$ 350,00.", self.textos(pagina, dialogo))
-        self.assertEqual([a.content for a in dialogo.actions], ["Revisar compra", "Adicionar como nova"])
+        self.assertEqual([a.content for a in dialogo.actions], ["Revisar compra"])
         self.assertEqual(self.contar("Feira"), 0)  # nada gravado antes da escolha
         self.assertIsNone(self.botao(pagina, "Acrescentar R$ 90,00", raiz=dialogo))  # sem "só a diferença"
 
@@ -876,8 +885,8 @@ class TestAdicionarEDetalharNaTela(TesteF1Interface):
         self.abrir_detalhar(pagina)
         self.preencher(pagina, "Sofá", "300,00", "parcelada", 3)
         self.assertIn("A compra não cabe nas compras não detalhadas de 2 faturas (outubro de 2026 e novembro de "
-                      "2026). Detalhar não aumenta o total: revise o valor ou, ao salvar, registre como uma nova "
-                      "compra.", self.textos(pagina, self.por_data(pagina, "f1_efeito_na_fatura")))
+                      "2026). Detalhar não aumenta o total: corrija o valor ou, se o total mudou, revise-o em Editar "
+                      "superconta.", self.textos(pagina, self.por_data(pagina, "f1_efeito_na_fatura")))
         antes = self.consultar("SELECT COUNT(*) FROM contas")[0][0]
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
         dialogo = self.dialogo(pagina)
@@ -1005,10 +1014,8 @@ class TestLegibilidadeDasTelasF1(TesteF1Interface):
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
         self.assertEqual(self.dialogo(pagina).data, "f1_dialogo_valor_maior")
         self.registrar(pagina, "Valor maior que o total da fatura", paleta)
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Adicionar como nova"))
-        self.assertEqual(self.dialogo(pagina).data, "f1_dialogo_confirmar_como_nova")
-        self.registrar(pagina, "Adicionar como nova compra?", paleta)
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Voltar"))
+        self.clicar(pagina, self.botao_no_dialogo(pagina, "Revisar compra"))  # D4: a única ação
+        self.registrar(pagina, "Detalhar compra (depois de Revisar compra)", paleta)
         self.clicar(pagina, self.botao(pagina, "Cancelar"))
         self.clicar(pagina, self.por_data(pagina, "f1_fatura_anterior"))
         self.clicar(pagina, self.por_data(pagina, "f1_fatura_anterior"))
@@ -1025,8 +1032,11 @@ class TestLegibilidadeDasTelasF1(TesteF1Interface):
         self.registrar(pagina, "Excluir compra (efeito na fatura)", paleta)
         self.fechar_dialogos(pagina)
         self.clicar(pagina, self.por_data(pagina, f"f1_compra_{self.streaming}"))
-        self.digitar(pagina, self.campo(pagina, "Valor por mês"), "60,00")
+        # Setembro já tem compras acima do total (Show): só uma redução cabe (D4); "em diante" alcançaria
+        # outubro, que tem pagamento -- aparece com o motivo e sem botão (D5).
+        self.digitar(pagina, self.campo(pagina, "Valor por mês"), "30,00")
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_edicao_compra"))
+        self.assertEqual([a.content for a in self.dialogo(pagina).actions], ["Cancelar", "Somente este mês"])
         self.registrar(pagina, "Escopo da edição (efeito de cada opção)", paleta)
         self.clicar(pagina, self.botao_no_dialogo(pagina, "Somente este mês"))
         self.registrar(pagina, "Alteração salva", paleta)
@@ -1080,19 +1090,19 @@ class TestRevisaoDeUsabilidade(TesteF1Interface):
         self.assertFalse(self.por_data(pagina, "f1_previa_edicao_compra").visible)
         self.digitar(pagina, self.campo(pagina, "Valor total da compra"), "600,00")
         previa = self.previa(pagina)
-        for esperado in ("Parcela 1 de 3 · setembro de 2026: R$ 100,00 (parcela anterior, não muda)",
-                         "Parcela 2 de 3 · outubro de 2026: R$ 100,00 → R$ 250,00",
-                         "Parcela 3 de 3 · novembro de 2026: R$ 100,00 → R$ 250,00",
-                         "As parcelas antes desta não mudam. Para recalcular desde a primeira, edite a parcela da "
-                         "fatura de setembro de 2026.",
+        # D6: todas as livres, qualquer que seja a parcela aberta (setembro também muda).
+        for esperado in ("Parcela 1 de 3 · setembro de 2026: R$ 100,00 → R$ 200,00",
+                         "Parcela 2 de 3 · outubro de 2026: R$ 100,00 → R$ 200,00",
+                         "Parcela 3 de 3 · novembro de 2026: R$ 100,00 → R$ 200,00",
                          "Prévia. Nenhuma alteração foi salva."):
             self.assertIn(esperado, previa)
+        self.assertFalse(any("As parcelas antes desta não mudam" in t for t in previa))
         self.assertEqual(self.parcelas_tv(), [100.0, 100.0, 100.0])      # nada gravado pela prévia
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_edicao_compra"))
         frases = self.frases_salvas(pagina)
         self.assertEqual(frases[0], "Você alterou o valor total de R$ 300,00 para R$ 600,00.")
-        self.assertIn("Fatura de outubro de 2026 (previsão): o total passou de R$ 140,00 para R$ 290,00.", frases)
-        self.assertEqual(self.parcelas_tv(), [100.0, 250.0, 250.0])
+        self.assertIn("Fatura de outubro de 2026 (previsão): o total passou de R$ 140,00 para R$ 240,00.", frases)
+        self.assertEqual(self.parcelas_tv(), [200.0, 200.0, 200.0])
         self.clicar(pagina, self.botao_no_dialogo(pagina, "Entendi"))
         self.assertIsNotNone(self.por_data(pagina, "f1_tela_detalhes_superconta"))
 
@@ -1104,9 +1114,10 @@ class TestRevisaoDeUsabilidade(TesteF1Interface):
         previa = self.previa(pagina)
         self.assertIn("Parcela 1 de 3 · setembro de 2026: R$ 100,00 (fatura com pagamentos, não muda)", previa)
         self.assertIn("Parcela 2 de 3 · outubro de 2026: R$ 100,00 → R$ 200,00", previa)
-        self.digitar(pagina, self.campo(pagina, "Valor total da compra"), "100,00")
-        self.assertIn("Não é possível salvar. O novo valor total precisa ser maior que a soma das parcelas que não "
-                      "podem mudar (anteriores ou em faturas com pagamentos).", self.previa(pagina))
+        self.digitar(pagina, self.campo(pagina, "Valor total da compra"), "100,01")  # D6: 100 + 0,01 x 2
+        self.assertIn("Não é possível salvar. O novo valor total precisa ser de pelo menos R$ 100,02: as parcelas "
+                      "em faturas com pagamentos não mudam e cada parcela livre fica com pelo menos R$ 0,01. "
+                      "Nada foi alterado.", self.previa(pagina))
 
     def test_unica_mostra_o_efeito_e_confirma_no_padrao_de_editar_conta(self):
         pagina = self.abrir()
@@ -1155,32 +1166,29 @@ class TestRevisaoDeUsabilidade(TesteF1Interface):
         pagina = self.abrir()
         self.editar(pagina, self.mercado)
         self.digitar(pagina, self.campo(pagina, "Valor da compra"), "700,00")
-        self.assertIn("As compras passariam do total da fatura em R$ 40,00: ao salvar, o Sino pergunta o que fazer.",
-                      self.previa(pagina))
+        self.assertIn("As compras passariam do total da fatura em R$ 40,00: não é possível salvar assim. Se o total "
+                      "da fatura mudou, revise-o em Editar superconta.", self.previa(pagina))
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_edicao_compra"))
         dialogo = self.dialogo(pagina)
         self.assertEqual(dialogo.data, "f1_dialogo_excedente")
-        self.assertEqual([a.content for a in dialogo.actions],
-                         ["Revisar compra", "Acrescentar R$ 40,00"])  # F1-07: sem "Salvar sem mudar o total"
+        self.assertEqual([a.content for a in dialogo.actions], ["Revisar compra"])  # D4: sem "Acrescentar R$ X"
+        self.assertIn("revise-o em Editar superconta", " ".join(self.textos(pagina, self.por_data(
+            pagina, "f1_orientacao_excedente", raiz=dialogo))))
         self.clicar(pagina, self.botao_no_dialogo(pagina, "Revisar compra"))      # volta, sem gravar
         self.assertEqual(self.conta(self.mercado)["valor"], 400.0)
         self.assertEqual(self.campo(pagina, "Valor da compra").value, "700,00")
-        self.clicar(pagina, self.por_data(pagina, "f1_salvar_edicao_compra"))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Acrescentar R$ 40,00"))
-        self.assertIn("Fatura de setembro de 2026: o total passou de R$ 800,00 para R$ 840,00.",
-                      self.frases_salvas(pagina))
         f = supercontas.obter_fatura(self.sc, "2026-09")
-        self.assertEqual((f["total"], f["pendente_conciliacao"]), (840.0, False))
+        self.assertEqual((f["total"], f["pendente_conciliacao"]), (800.0, False))
 
     def test_salvar_sem_mudar_o_total_deixa_a_fatura_para_revisao(self):
-        """F1-07 (substitui o "Salvar sem mudar o total" do protótipo): a opção não existe; nada é
-        gravado até "Acrescentar"; a fatura nunca fica marcada para revisão por uma edição."""
+        """F1-07/D4: não existe "Salvar sem mudar o total" nem "Acrescentar"; nada é gravado; a fatura
+        nunca fica marcada para revisão por uma edição."""
         pagina = self.abrir()
         self.editar(pagina, self.mercado)
         self.digitar(pagina, self.campo(pagina, "Valor da compra"), "700,00")
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_edicao_compra"))
         self.assertIsNone(self.por_data(pagina, "f1_salvar_sem_mudar_total", raiz=self.dialogo(pagina)))
-        self.assertIn("Nada foi salvo.", self.textos(pagina, self.dialogo(pagina)))
+        self.assertTrue(any(t.startswith("Nada foi salvo.") for t in self.textos(pagina, self.dialogo(pagina))))
         self.assertEqual(self.conta(self.mercado)["valor"], 400.0)
         f = supercontas.obter_fatura(self.sc, "2026-09")
         self.assertEqual((f["total"], f["pendente_conciliacao"]), (800.0, False))
@@ -1214,12 +1222,14 @@ class TestRevisaoDeUsabilidade(TesteF1Interface):
         self.clicar(pagina, self.por_data(pagina, "f1_proxima_fatura"))
         self.clicar(pagina, self.por_data(pagina, f"f1_excluir_compra_{self.tv_em('2026-10')}"))
         dialogo = self.dialogo(pagina)
-        # F1 sobre a 6.13.1: "Somente este mês" de uma parcela é recusado pela F1-14 (motivo, sem botão);
-        # "Este mês em diante" cancela as parcelas elegíveis e preserva a de outubro (F1-15).
+        # "Somente este mês" de uma parcela é recusado pela F1-14; D5 (8.3): "Este mês em diante" a partir de
+        # outubro (fatura com pagamento) é recusado por inteiro, com a parcela a partir da qual é possível.
         motivo = ("Não é possível: Uma parcela não pode ser excluída sozinha. Para parar as próximas parcelas, "
                   "cancele a compra parcelada.")
         self.assertIn(motivo, self.textos(pagina, self.por_data(pagina, "f1_efeito_excluir_somente", raiz=dialogo)))
-        self.assertEqual([a.content for a in dialogo.actions], ["Cancelar", "Este mês em diante"])
+        em_diante = " ".join(self.textos(pagina, self.por_data(pagina, "f1_efeito_excluir_em_diante", raiz=dialogo)))
+        self.assertIn("Comece o cancelamento na parcela 3 de 3", em_diante)
+        self.assertEqual([a.content for a in dialogo.actions], ["Cancelar"])
 
     def test_editar_superconta_confirma_no_padrao_de_editar_conta(self):
         pagina = self.abrir()

@@ -9,7 +9,8 @@ com pagamentos parciais oficiais.
 
 Regra de categoria (decisão da autora, 26/10/2026, alternativa b): compras
 pela categoria delas; o não detalhado ("+ <superconta>") na categoria da
-superconta, ou "<superconta> (sem detalhamento)" sem categoria. Fatura
+superconta; sem categoria, em "Sem categoria" (D7, 13/11/2026: antes era uma fatia
+"<superconta> (sem detalhamento)"). Fatura
 pendente de conciliação (situação 9): o gráfico mostra as compras pelo valor
 real e o total não sobe sozinho.
 """
@@ -22,7 +23,7 @@ from test_f1_supercontas import TesteSupercontas
 import pagamentos
 import supercontas
 
-SEM_DETALHAMENTO = "Cartão do Nubank (sem detalhamento)"
+SEM_CATEGORIA = "Sem categoria"  # D7: o não detalhado de superconta sem categoria
 
 
 class TesteConsultas(TesteSupercontas):
@@ -82,26 +83,25 @@ class TestSemContagemDupla(TesteConsultas):
             "Moradia": 1200.0,       # Aluguel + parcela da geladeira
             "Assinaturas": 40.0,
             "Saúde": 100.0,       # Farmácia (Inter)
-            SEM_DETALHAMENTO: 30.0,                       # estimativa: só a despesa não detalhada
-            "Cartão Inter (sem detalhamento)": 200.0,
+            SEM_CATEGORIA: 230.0,   # D7: Nubank (estimativa: só a despesa não detalhada, 30) + Inter (200)
         })
 
 
 class TestGraficoEMarcas(TesteConsultas):
     def test_descendente_sem_categoria_vai_para_sem_categoria(self):
         self.lancar("Avulso", 300.0)
-        self.assertEqual(self.grafico(), {"Sem categoria": 300.0, SEM_DETALHAMENTO: 500.0})
+        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
 
     def test_exemplo_da_especificacao(self):
         self.lancar("Mercado", 400.0, categoria="Moradia")
         self.lancar("Roupas", 200.0, categoria="Beleza")
-        self.assertEqual(self.grafico(), {"Moradia": 400.0, "Beleza": 200.0, SEM_DETALHAMENTO: 200.0})
+        self.assertEqual(self.grafico(), {"Moradia": 400.0, "Beleza": 200.0, SEM_CATEGORIA: 200.0})
         self.assertEqual(self.conferir_sem_contagem_dupla(), 800.0)
 
     def test_despesa_nao_detalhada_entra_no_nome_da_superconta(self):
         self.lancar("Mercado", 400.0, categoria="Moradia")
         self.lancar("Compra não detalhada", 100.0, nao_detalhado=True)
-        self.assertEqual(self.grafico(), {"Moradia": 400.0, SEM_DETALHAMENTO: 400.0})
+        self.assertEqual(self.grafico(), {"Moradia": 400.0, SEM_CATEGORIA: 400.0})
         self.conferir_sem_contagem_dupla()
 
     def test_inicio_marca_a_fatura(self):
@@ -176,7 +176,7 @@ class TestCategoriaDaSuperconta(TesteConsultas):
         supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", self.cat["Moradia"])
         self.assertEqual(self.grafico(), {"Moradia": 800.0})
         supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", None)
-        self.assertEqual(self.grafico(), {"Sem categoria": 150.0, "Cartão do Nubank (sem detalhamento)": 650.0})
+        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
 
     def test_heranca_vale_para_recorrente_e_parcelada(self):
         self.lancar("Assinaturas", 40.0, "mensal", "2026-09")
@@ -192,7 +192,7 @@ class TestCategoriaDaSuperconta(TesteConsultas):
     def test_categoria_da_superconta_excluida_compra_volta_a_sem_categoria(self):
         self.lancar("Feira", 150.0)
         db.excluir_categoria(self.usuario, self.cat["Cartão de crédito"])
-        self.assertEqual(self.grafico(), {"Sem categoria": 150.0, "Cartão do Nubank (sem detalhamento)": 650.0})
+        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
 
     def test_contas_comuns_sem_categoria_nao_herdam_nada(self):
         db.criar_conta_unica(self.usuario, "Avulsa", 70.0, "2026-09-05")
@@ -216,11 +216,11 @@ class TestCategoriaDaSuperconta(TesteConsultas):
         self.lancar("Show", 150.0, "unica", "2026-11", categoria="Lazer")
         self.assertEqual(self.grafico("2026-11"), {"Lazer": 150.0})
 
-    def test_categoria_excluida_volta_para_o_nome_da_superconta(self):
+    def test_categoria_excluida_vai_para_sem_categoria(self):
         db.excluir_categoria(self.usuario, self.cat["Cartão de crédito"])
-        self.assertEqual(self.grafico(), {SEM_DETALHAMENTO: 800.0})
+        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
         item = [i for i in db.gastos_por_categoria(self.usuario, *self.periodo("2026-09"))][0]
-        self.assertEqual((item["categoria_id"], item["cor"]), (f"f1-superconta-{self.nubank}", db.COR_F1_NAO_DETALHADO))
+        self.assertEqual((item["categoria_id"], item["nome"]), (None, SEM_CATEGORIA))  # D7: item único "Sem categoria"
 
     def test_criar_com_categoria_e_editar(self):
         inter = supercontas.criar_superconta(self.usuario, "Inter", 300.0, "2026-09-10", self.cat["Cartão de crédito"])
@@ -228,7 +228,7 @@ class TestCategoriaDaSuperconta(TesteConsultas):
         supercontas.editar_superconta(inter, "2026-09", "Inter PJ", None)
         self.assertEqual(sorted(c["nome"] for c in db.listar_contas(self.usuario, "2026-09")),
                          ["Cartão do Nubank", "Inter PJ"])
-        self.assertEqual(self.grafico(), {"Cartão de crédito": 800.0, "Inter PJ (sem detalhamento)": 300.0})
+        self.assertEqual(self.grafico(), {"Cartão de crédito": 800.0, SEM_CATEGORIA: 300.0})
 
 
 # ======================================================================
@@ -298,8 +298,9 @@ class TestTodasAsVisoes(TesteConsultas):
     def test_parcela_recalculada_reflete_em_todas_as_visoes(self):
         tv = [l for l in self.fatura("2026-10")["lancamentos"] if l["nome"] == "TV"][0]["id"]
         supercontas.editar_lancamento(tv, "em_diante", "TV", 400.0, self.cat["Lazer"])
-        self.assertEqual(self.grafico("2026-11")["Lazer"], 150.0)
-        self.assertEqual(self.conferir_sem_contagem_dupla("2026-11"), 1190.0)
+        # D6: as três parcelas livres (inclusive a de setembro, anterior à aberta) dividem os 400.
+        self.assertEqual(self.grafico("2026-11")["Lazer"], 133.33)
+        self.assertEqual(self.conferir_sem_contagem_dupla("2026-11"), 1173.33)
 
     def test_exclusao_por_competencia_reflete_em_todas_as_visoes(self):
         supercontas.excluir_superconta(self.nubank, "2026-10", "em_diante")

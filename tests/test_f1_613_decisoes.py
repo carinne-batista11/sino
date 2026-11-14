@@ -88,22 +88,31 @@ class TestParcelamentoOficial(TesteSupercontas):
         self.assertEqual(supercontas.obter_lancamento(conta)["parcelas"], 6)
         self.assertEqual(supercontas.obter_lancamento(conta)["parcelas_restantes"], 2)
 
-    def test_cancelar_preserva_parcelas_em_faturas_com_historico(self):
+    def test_cancelar_com_parcela_em_fatura_com_historico_e_recusado(self):
+        # D5 (8.3; substitui a F1-15, que cancelava as livres e preservava as protegidas).
         _criar(self, "TV", 300.0, "parcelada", "2026-10", parcelas=3, modo="adicionar")
         self.pagar_parcial("2026-11", 10.0)
         outubro = self.fatura("2026-10")["lancamentos"][0]["id"]
-        preservadas = supercontas.cancelar_parcelada(outubro)
-        self.assertEqual(len(preservadas), 1)
-        self.assertEqual(self.competencias(), ["2026-09", "2026-11"])
+        antes = self.consultar("SELECT * FROM contas ORDER BY id")
+        with self.assertRaises(supercontas.HistoricoProtegidoError) as erro:
+            supercontas.cancelar_parcelada(outubro)
+        self.assertEqual(erro.exception.competencias, ["2026-11"])
+        self.assertIn("parcela 3 de 3", str(erro.exception))  # orienta a parcela permitida
+        self.assertEqual(self.consultar("SELECT * FROM contas ORDER BY id"), antes)
+        # Começando na parcela permitida, o cancelamento acontece; a numeração original continua.
+        dezembro = self.fatura("2026-12")["lancamentos"][0]["id"]
+        self.assertEqual(supercontas.cancelar_parcelada(dezembro), [])
+        self.assertEqual(self.competencias(), ["2026-09", "2026-10", "2026-11"])
         self.assertEqual(self.fatura("2026-11")["lancamentos"][0]["parcela"], (2, 3))
 
-    def test_sem_parcela_elegivel_nada_e_cancelado(self):
+    def test_sem_parcela_livre_depois_das_protegidas_nada_e_cancelado(self):
         _criar(self, "TV", 200.0, "parcelada", "2026-10", parcelas=2, modo="adicionar")
         self.pagar_parcial("2026-10", 10.0)
         self.pagar_parcial("2026-11", 10.0)
         antes = self.consultar("SELECT * FROM contas ORDER BY id")
-        with self.assertRaises(supercontas.SemParcelasLivresError):
+        with self.assertRaises(supercontas.HistoricoProtegidoError) as erro:
             supercontas.cancelar_parcelada(self.fatura("2026-10")["lancamentos"][0]["id"])
+        self.assertIsNone(erro.exception.sugestao)
         self.assertEqual(self.consultar("SELECT * FROM contas ORDER BY id"), antes)
 
     def test_cancelar_tudo_exclui_a_compra_inteira(self):
@@ -152,7 +161,7 @@ class TestValorVariavelEPendente(TesteSupercontas):
 
 
 class TestExcedenteManualF107(TesteSupercontas):
-    """F1-07: operação manual nunca deixa compras acima do total informado sem escolha."""
+    """F1-07/D4: operação manual nunca deixa compras acima do total informado (sem "Acrescentar")."""
 
     def test_detalhar_que_nao_cabe_nao_grava(self):
         antes = self.consultar("SELECT * FROM contas ORDER BY id")
@@ -161,25 +170,24 @@ class TestExcedenteManualF107(TesteSupercontas):
         self.assertEqual(self.consultar("SELECT * FROM contas ORDER BY id"), antes)
         self.assertFalse(self.fatura()["pendente_conciliacao"])
 
-    def test_detalhar_com_acrescentar_sobe_so_o_que_falta(self):
-        _criar(self, "Sofá", 900.0, acrescentar_diferenca=True, diferenca_esperada=100.0)
-        self.assertEqual(self.valores(), (900.0, 900.0, 0.0))
+    def test_detalhar_nao_tem_mais_o_acrescentar(self):  # D4 (substitui "acrescentar sobe só o que falta")
+        with self.assertRaises(TypeError):
+            _criar(self, "Sofá", 900.0, acrescentar_diferenca=True, diferenca_esperada=100.0)
+        self.assertEqual(self.valores(), (800.0, 0.0, 800.0))
 
     def test_adicionar_nunca_cria_excedente(self):
         _criar(self, "Sofá", 900.0, modo="adicionar")
         f = self.fatura()
         self.assertEqual((f["total"], f["excedente"], f["pendente_conciliacao"]), (1700.0, 0.0, False))
 
-    def test_editar_acima_do_total_recusa_ou_acrescenta(self):
+    def test_editar_acima_do_total_recusa_e_o_total_so_muda_em_editar_superconta(self):  # D4
         compra = _criar(self, "Mercado", 700.0)
-        with self.assertRaises(supercontas.CompraAcimaDoTotalError):
+        with self.assertRaises(supercontas.CompraAcimaDoTotalError) as erro:
             supercontas.editar_lancamento(compra, "somente", "Mercado", 850.0)
+        self.assertIn("Editar superconta", str(erro.exception))
         self.assertEqual(self.valores(), (800.0, 700.0, 100.0))
-        with self.assertRaises(supercontas.DiferencaAlteradaError):
-            supercontas.editar_lancamento(compra, "somente", "Mercado", 850.0, acrescentar_diferenca=True,
-                                          diferenca_esperada=10.0)
-        supercontas.editar_lancamento(compra, "somente", "Mercado", 850.0, acrescentar_diferenca=True,
-                                      diferenca_esperada=50.0)
+        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", total=850.0)
+        supercontas.editar_lancamento(compra, "somente", "Mercado", 850.0)
         self.assertEqual(self.valores(), (850.0, 850.0, 0.0))
 
 
@@ -211,7 +219,18 @@ class TestProtecaoDePagamentos(TesteSupercontas):
         self.pagar_parcial("2026-10", 50.0)
         p = supercontas.situacao_da_fatura(self.nubank, "2026-10")["ativos"][0]
         pagamentos.estornar_pagamento(p["id"], (p["valor_centavos"], p["data_pagamento"]))
-        supercontas.excluir_lancamento(compra)
+        # D5 (8.1): com o estorno no histórico, a competência é protegida -- a compra não sai.
+        with self.assertRaises(supercontas.HistoricoProtegidoError):
+            supercontas.excluir_lancamento(compra)
+        self.assertEqual(self.fatura("2026-10")["total"], 50.0)
+        # F1-10 (dados anteriores à D5): a estimativa que ficou vazia com histórico continua fora das dívidas.
+        # PREPARAÇÃO: o estado é montado direto no banco, como os dados gravados antes da D5.
+        conexao = db.conectar()
+        with conexao:
+            conexao.execute("DELETE FROM f1_lancamentos WHERE conta_id = ?", (compra,))
+            conexao.execute("DELETE FROM contas WHERE id = ?", (compra,))
+        conexao.close()
+        supercontas.sincronizar(self.nubank)
         f = self.fatura("2026-10")
         self.assertEqual((f["existe"], f["total"]), (True, 0.0))  # F1-10: preservada
         self.definir_hoje(db.date(2026, 10, 25))
@@ -219,13 +238,20 @@ class TestProtecaoDePagamentos(TesteSupercontas):
         ids |= {c["id"] for c in db.listar_contas_proximas(self.usuario, 30)}
         self.assertNotIn(f["conta_id"], ids)  # não aparece como dívida
 
-    def test_excluir_recorrente_em_diante_preserva_competencias_protegidas(self):
+    def test_excluir_recorrente_em_diante_com_competencia_protegida_e_recusado(self):
+        # D5 (8.2; substitui a F1-12, que excluía as livres e preservava as protegidas).
         conta = _criar(self, "Academia", 90.0, "mensal", "2026-09", termino="2026-12", modo="adicionar")
         self.pagar_parcial("2026-11", 10.0)
-        preservadas = supercontas.excluir_lancamento(conta, "em_diante")
-        self.assertEqual(len(preservadas), 1)
+        antes = self.consultar("SELECT * FROM contas ORDER BY id")
+        with self.assertRaises(supercontas.HistoricoProtegidoError) as erro:
+            supercontas.excluir_lancamento(conta, "em_diante")
+        self.assertEqual(erro.exception.competencias, ["2026-11"])
+        self.assertIn("dezembro de 2026", str(erro.exception))  # orienta outro intervalo
+        self.assertEqual(self.consultar("SELECT * FROM contas ORDER BY id"), antes)
+        dezembro = self.fatura("2026-12")["lancamentos"][0]["id"]
+        self.assertEqual(supercontas.excluir_lancamento(dezembro, "em_diante"), [])
         nomes = {c: [l["nome"] for l in self.fatura(c)["lancamentos"]] for c in ("2026-10", "2026-11", "2026-12")}
-        self.assertEqual(nomes, {"2026-10": [], "2026-11": ["Academia"], "2026-12": []})
+        self.assertEqual(nomes, {"2026-10": ["Academia"], "2026-11": ["Academia"], "2026-12": []})
         self.assertEqual(self.consultar("PRAGMA foreign_key_check"), [])
 
 
@@ -268,20 +294,25 @@ class TestIntegridadeComExclusoesOficiais(TesteSupercontas):
 
 
 class TestExcedenteGeradoDepoisPendente(TesteSupercontas):
-    """PENDÊNCIA DE AUTORIZAÇÃO: ocorrência gerada depois, numa fatura com total informado.
-    Mantida a última regra aprovada para esse caso (decisão 9): o total não sobe sozinho,
-    a fatura fica com compras acima do total e o pagamento espera "Acrescentar"."""
+    """D4 (7.2/7.3, 13/11/2026; decide a pendência da decisão 9): ocorrência gerada depois, numa fatura
+    com total informado, fica na competência; o total não sobe sozinho; quitação integral bloqueada,
+    parciais menores que o saldo permitidos; regularização pela edição explícita do total."""
 
-    def test_geracao_tardia_nao_muda_o_total_e_bloqueia_o_pagamento(self):
+    def test_geracao_tardia_nao_muda_o_total_e_bloqueia_so_a_quitacao(self):
         _criar(self, "Internet", 100.0, "mensal", "2026-09", modo="adicionar")   # sem término
         supercontas.definir_total(self.nubank, "2027-10", 50.0)                  # além do horizonte
         supercontas.gerar_e_sincronizar(self.usuario, "2027-12")
         f = self.fatura("2027-10")
         self.assertEqual((f["total"], f["excedente"], f["pendente_conciliacao"]), (50.0, 50.0, True))
         with self.assertRaises(supercontas.FaturaPendenteDeConciliacaoError):
-            supercontas.registrar_pagamento_da_fatura(self.nubank, "2027-10", 10_00, "2026-09-15")
-        supercontas.acrescentar_excedente(self.nubank, "2027-10")
-        self.assertEqual(self.fatura("2027-10")["total"], 100.0)
+            supercontas.registrar_pagamento_da_fatura(self.nubank, "2027-10", 50_00, "2026-09-15")
+        with self.assertRaises(supercontas.FaturaPendenteDeConciliacaoError):
+            supercontas.marcar_fatura_como_paga(self.nubank, "2027-10", "2026-09-15")
+        supercontas.registrar_pagamento_da_fatura(self.nubank, "2027-10", 10_00, "2026-09-15")
+        supercontas.editar_superconta(self.nubank, "2027-10", "Cartão do Nubank", total=100.0)
+        f = self.fatura("2027-10")
+        self.assertEqual((f["total"], f["total_pago"], f["saldo_devedor"], f["pendente_conciliacao"]),
+                         (100.0, 10.0, 90.0, False))
 
 
 if __name__ == "__main__":

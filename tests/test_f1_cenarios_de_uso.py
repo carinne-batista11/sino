@@ -31,7 +31,7 @@ class Cenario(TesteSupercontas):
 
     # ------------------------------------------------------------------
     def adicionar(self, nome, valor, tipo="unica", primeira="2026-09", **extra):
-        return self.lancar(nome, valor, tipo, primeira, modo="adicionar", diferenca_esperada=0, **extra)
+        return self.lancar(nome, valor, tipo, primeira, modo="adicionar", **extra)
 
     def detalhar(self, nome, valor, tipo="unica", primeira="2026-09", **extra):
         return self.lancar(nome, valor, tipo, primeira, modo="detalhar", **extra)
@@ -95,13 +95,14 @@ class TestMesTipicoNoCartao(Cenario):
         # Alterar o valor de uma compra única: o total informado fica, o não detalhado absorve.
         supercontas.editar_lancamento(self.ids("Farmácia")[0], "somente", "Farmácia", 100.0)
         self.conferir({"2026-09": (1240.0, 840.0, 400.0)})
-        # Excluir uma compra única (regra vigente): o total fica, o valor vira não detalhado.
-        supercontas.excluir_lancamento(self.ids("Presente")[0])
-        self.conferir({"2026-09": (1240.0, 640.0, 600.0)})
+        # D5 (8.1): setembro tem pagamento -- a compra única dessa fatura não pode ser excluída.
+        with self.assertRaises(supercontas.HistoricoProtegidoError):
+            supercontas.excluir_lancamento(self.ids("Presente")[0])
+        self.conferir({"2026-09": (1240.0, 840.0, 400.0)})
         self.assertEqual(self.fatura()["total_pago"], 300.0)                     # pagamentos intactos
         # Excluir a assinatura de outubro em diante: as previsões caem; setembro fica.
         supercontas.excluir_lancamento(self.ids("Assinaturas")[1], "em_diante")
-        self.conferir({"2026-09": (1240.0, 640.0, 600.0), "2026-10": (100.0, 100.0, 0.0),
+        self.conferir({"2026-09": (1240.0, 840.0, 400.0), "2026-10": (100.0, 100.0, 0.0),
                        "2026-11": (100.0, 100.0, 0.0), "2026-12": None})
 
     def test_planejar_e_o_que_a_gravacao_faz(self):
@@ -109,8 +110,8 @@ class TestMesTipicoNoCartao(Cenario):
         supercontas.definir_total(self.nubank, "2026-10", 300.0)
         for modo, nome in (("adicionar", "Sofá"), ("detalhar", "Cadeira")):
             plano = supercontas.planejar_compra(self.nubank, 450.0, "parcelada", "2026-09", parcelas=3, modo=modo)
-            supercontas.criar_lancamento(self.nubank, nome, 450.0, "parcelada", "2026-09", parcelas=3, modo=modo,
-                                         acrescentar_diferenca=True, diferenca_esperada=plano["diferenca"])
+            self.assertEqual(plano["diferenca"], 0.0)  # D4: cabe (senão Detalhar recusaria)
+            supercontas.criar_lancamento(self.nubank, nome, 450.0, "parcelada", "2026-09", parcelas=3, modo=modo)
             for item in plano["faturas"]:
                 self.assertEqual(self.fatura(item["competencia"])["total"], item["total_depois"], (modo, item))
             self.verificar_invariantes()
@@ -138,23 +139,27 @@ class TestFaturaQuitada(Cenario):
         self.assertEqual(self.registros_de_pagamento(), 1)
         self.verificar_invariantes()
 
-    def test_assinatura_em_diante_muda_a_compra_de_fatura_ja_paga_sem_mudar_o_total(self):
-        """F1-11 (substitui a regra do protótipo, ponto de decisão D3): editar uma recorrência "em
-        diante" NÃO muda a ocorrência de uma fatura com registros de pagamento; as elegíveis mudam."""
+    def test_assinatura_em_diante_que_alcanca_fatura_ja_paga_e_recusada(self):
+        """D5 (8.5; substitui a F1-11): editar uma recorrência "em diante" que alcançaria a ocorrência de
+        uma fatura com registros de pagamento é recusado por inteiro -- nem as livres mudam."""
         supercontas.definir_total(self.nubank, "2026-10", 500.0)
         self.adicionar("Assinaturas", 50.0, "mensal", termino="2026-11")
         supercontas.marcar_fatura_como_paga(self.nubank, "2026-10", "2026-09-15")
-        preservadas = supercontas.editar_lancamento(self.ids("Assinaturas")[0], "em_diante", "Assinaturas", 80.0)
-        self.assertEqual(preservadas, [self.ids("Assinaturas")[1]])
+        foto = self.foto()
+        with self.assertRaises(supercontas.HistoricoProtegidoError) as erro:
+            supercontas.editar_lancamento(self.ids("Assinaturas")[0], "em_diante", "Assinaturas", 80.0)
+        self.assertIn("novembro de 2026", str(erro.exception))  # orienta: a partir da próxima livre
+        self.assertEqual(self.foto(), foto)
+        supercontas.editar_lancamento(self.ids("Assinaturas")[2], "em_diante", "Assinaturas", 80.0)
         f = self.fatura("2026-10")
         self.assertEqual((f["status"], f["total"], f["detalhado"], f["total_pago"]), ("pago", 550.0, 50.0, 550.0))
         self.assertEqual([self.consultar("SELECT valor FROM contas WHERE id = ?", (i,))[0][0]
-                          for i in self.ids("Assinaturas")], [80.0, 50.0, 80.0])
+                          for i in self.ids("Assinaturas")], [50.0, 50.0, 80.0])
         self.verificar_invariantes()
 
 
 class TestParceladaNovoTotal(Cenario):
-    """Caso da avaliação: R$ 500,00 em 2 parcelas alterado para R$ 600,00 (alternativa A)."""
+    """Caso da avaliação: R$ 500,00 em 2 parcelas alterado para R$ 600,00 (D6: todas as livres)."""
 
     def setUp(self):
         super().setUp()
@@ -166,14 +171,14 @@ class TestParceladaNovoTotal(Cenario):
     def parcelas(self):
         return [v for (v,) in self.consultar("SELECT valor FROM contas WHERE nome = 'Sofá' ORDER BY posicao")]
 
-    def test_aberta_na_segunda_parcela_preserva_a_primeira(self):
+    def test_aberta_na_segunda_parcela_redivide_tambem_a_primeira(self):  # D6
         previa = supercontas.previa_das_parcelas(self.p2, 600.0)
         self.assertEqual([(p["situacao"], p["antes"], p["depois"]) for p in previa],
-                         [("anterior", 250.0, 250.0), ("recalculada", 250.0, 350.0)])
+                         [("recalculada", 250.0, 300.0), ("recalculada", 250.0, 300.0)])
         supercontas.editar_lancamento(self.p2, "em_diante", "Sofá", 600.0)
-        self.assertEqual(self.parcelas(), [250.0, 350.0])
-        # O total informado de outubro fica; o não detalhado absorve os R$ 100,00 (regra de edição vigente).
-        self.conferir({"2026-09": (1150.0, 650.0, 500.0), "2026-10": (550.0, 350.0, 200.0)})
+        self.assertEqual(self.parcelas(), [300.0, 300.0])
+        # Os totais informados ficam; o não detalhado absorve a diferença (regra de edição vigente).
+        self.conferir({"2026-09": (1150.0, 700.0, 450.0), "2026-10": (550.0, 300.0, 250.0)})
 
     def test_aberta_na_primeira_parcela_redivide(self):
         supercontas.editar_lancamento(self.p1, "em_diante", "Sofá", 600.0)
@@ -199,7 +204,7 @@ class TestParceladaNovoTotal(Cenario):
     def test_recusas_da_previa_nao_gravam(self):
         foto = self.foto()
         with self.assertRaises(supercontas.ValorInvalidoError):
-            supercontas.previa_das_parcelas(self.p2, 250.0)   # não cobre a parcela anterior
+            supercontas.previa_das_parcelas(self.p2, 0.01)   # D6: R$ 0,01 por parcela livre (2 livres)
         self.pagar_parcial("2026-09", 10.0)
         self.pagar_parcial("2026-10", 10.0)
         with self.assertRaises(supercontas.SemParcelasLivresError):
@@ -212,17 +217,19 @@ class TestCancelamentosNaoGravam(Cenario):
         self.adicionar("Fone", 300.0, "parcelada", primeira="2026-10", parcelas=3)
         self.pagar_parcial("2026-10", 100.0)
         foto = self.foto()
-        # Detalhar acima do disponível sem confirmar a diferença.
-        with self.assertRaises(supercontas.DiferencaAlteradaError):
-            self.lancar("Sofá", 800.0, modo="detalhar", acrescentar_diferenca=True, diferenca_esperada=1.0)
-        # F1-14: parcela não se exclui sozinha. F1-15: o cancelamento preserva a de outubro (fatura
-        # com pagamento) -- aqui só simulado, para conferir que nada é gravado.
+        # Detalhar acima do disponível (D4: sem confirmação que aumente o total).
+        with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError):
+            supercontas.detalhar_compra(self.nubank, "Sofá", 800.0, "unica", "2026-09")
+        # F1-14: parcela não se exclui sozinha. D5 (8.3): o cancelamento a partir de outubro (fatura
+        # com pagamento) é recusado por inteiro -- nem na simulação nada é gravado.
         fone_outubro = self.ids("Fone")[0]
         with self.assertRaises(supercontas.ParcelaNaoExcluivelError):
             supercontas.excluir_lancamento(fone_outubro, "somente")
         self.assertEqual(supercontas.consequencias_cancelamento(fone_outubro),
-                         {"canceladas": ["2026-11", "2026-12"], "preservadas": ["2026-10"], "valor": 200.0})
-        efeitos = supercontas.simular(self.nubank, lambda: supercontas.cancelar_parcelada(fone_outubro))
+                         {"canceladas": ["2026-10", "2026-11", "2026-12"], "protegidas": ["2026-10"], "valor": 300.0})
+        with self.assertRaises(supercontas.HistoricoProtegidoError):
+            supercontas.simular(self.nubank, lambda: supercontas.cancelar_parcelada(fone_outubro))
+        efeitos = supercontas.simular(self.nubank, lambda: supercontas.cancelar_parcelada(self.ids("Fone")[1]))
         self.assertEqual([e["competencia"] for e in efeitos], ["2026-11", "2026-12"])
         # Simulações (diálogos de exclusão e de escopo) não gravam.
         supercontas.simular(self.nubank, lambda: supercontas.excluir_lancamento(self.mercado))

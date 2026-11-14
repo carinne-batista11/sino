@@ -76,25 +76,29 @@ class TestSequenciasReais(Base):
         self.assertFalse(self.f("2026-12")["existe"])  # a estimativa só com a pendente saiu junto
         self.conferir()
 
-    def test_edicao_em_diante_preserva_competencia_protegida(self):
+    def test_edicao_em_diante_que_alcanca_competencia_protegida_e_recusada(self):
+        # D5 (8.5; substitui a preservação parcial da F1-11).
         supercontas.adicionar_compra(self.sc, "Academia", 100.0, "mensal", "2026-09", termino="2027-02")
         ids = dict(self.consultar("SELECT substr(data_vencimento, 1, 7), id FROM contas WHERE nome = 'Academia'"))
         supercontas.registrar_pagamento_da_fatura(self.sc, "2026-11", 1000)
-        supercontas.editar_lancamento(ids["2026-10"], "em_diante", "Academia+", 120.0)
+        self.sem_mudar(lambda: supercontas.editar_lancamento(ids["2026-10"], "em_diante", "Academia+", 120.0),
+                       supercontas.HistoricoProtegidoError)
+        supercontas.editar_lancamento(ids["2026-10"], "somente", "Academia+", 120.0)   # só outubro: permitido
+        supercontas.editar_lancamento(ids["2026-12"], "em_diante", "Academia+", 120.0)  # depois da protegida
         linhas = dict(self.consultar("SELECT substr(data_vencimento, 1, 7), nome || ' ' || valor FROM contas "
                                      "WHERE serie_id = (SELECT serie_id FROM contas WHERE id = ?)", (ids["2026-10"],)))
         self.assertEqual(linhas["2026-09"], "Academia 100.0")
         self.assertEqual(linhas["2026-10"], "Academia+ 120.0")
-        self.assertEqual(linhas["2026-11"], "Academia 100.0")  # F1-11: fatura com pagamento
+        self.assertEqual(linhas["2026-11"], "Academia 100.0")  # fatura com pagamento: intacta
         self.assertEqual(linhas["2026-12"], "Academia+ 120.0")
         self.conferir()
 
     def test_exclusoes_com_pagamentos(self):
         supercontas.registrar_pagamento_da_fatura(self.sc, "2026-09", 10000)
         self.sem_mudar(lambda: supercontas.excluir_superconta(self.sc, "2026-09", "somente"),
-                       supercontas.ExclusaoPendenteDeAutorizacaoError)
+                       supercontas.HistoricoProtegidoError)  # D5
         self.sem_mudar(lambda: supercontas.excluir_superconta(self.sc, "2026-09", "em_diante"),
-                       supercontas.ExclusaoPendenteDeAutorizacaoError)
+                       supercontas.HistoricoProtegidoError)  # D5
         self.sem_mudar(lambda: supercontas.remover_total(self.sc, "2026-09"), supercontas.FaturaComPagamentosError)
         self.sem_mudar(lambda: supercontas.definir_total(self.sc, "2026-09", 50.0), db.ValorMenorQuePagoError)
         self.conferir()
@@ -166,13 +170,16 @@ class TestDatasEParcelas(Base):
                 self.assertGreaterEqual(valores[0], valores[1])
                 self.assertLess(valores[0] - valores[1], n)
 
-    def test_cancelamento_preserva_numeracao_e_protegidas(self):
+    def test_cancelamento_com_protegida_recusado_e_numeracao_original(self):
+        # D5 (8.3; substitui a preservação parcial da F1-15).
         tv = supercontas.adicionar_compra(self.sc, "TV", 500.0, "parcelada", "2026-10", parcelas=5)
         supercontas.registrar_pagamento_da_fatura(self.sc, "2026-11", 1000)
-        self.assertEqual(supercontas.consequencias_cancelamento(tv)["preservadas"], ["2026-11"])
-        supercontas.cancelar_parcelada(tv)
+        self.assertEqual(supercontas.consequencias_cancelamento(tv)["protegidas"], ["2026-11"])
+        self.sem_mudar(lambda: supercontas.cancelar_parcelada(tv), supercontas.HistoricoProtegidoError)
+        dezembro = self.f("2026-12")["lancamentos"][0]["id"]
+        supercontas.cancelar_parcelada(dezembro)  # a partir da parcela permitida (3 de 5)
         restantes = [l for comp in ("2026-10", "2026-11", "2026-12") for l in self.f(comp)["lancamentos"]]
-        self.assertEqual([(l["valor"], l["parcela"]) for l in restantes], [(100.0, (2, 5))])
+        self.assertEqual([(l["valor"], l["parcela"]) for l in restantes], [(100.0, (1, 5)), (100.0, (2, 5))])
         self.conferir()
 
 

@@ -4,8 +4,9 @@ Detalhar compra na camada de dados.
 
   adicionar  despesa nova: o total de cada fatura com total informado sobe pelo
              valor que a compra põe nela; o não detalhado fica;
-  detalhar   despesa que já está no total: consome o não detalhado; o total só
-             sobe pela diferença, e só com confirmação (`acrescentar_diferenca`).
+  detalhar   despesa que já está no total: consome o não detalhado; o total
+             NUNCA sobe (D4, 13/11/2026: sem a confirmação "Acrescentar R$ X" que
+             existia até a Etapa 1C) -- se não couber, nada é gravado.
 
 Fatura de referência (exemplo da autora): setembro/2026, total R$ 900,00,
 detalhado R$ 400,00, não detalhado R$ 500,00. Hoje fixo: 15/09/2026.
@@ -26,10 +27,16 @@ class TesteModos(TesteSupercontas):
         self.assertEqual(self.valores(), (900.0, 400.0, 500.0))
 
     def adicionar(self, nome, valor, tipo="unica", primeira="2026-09", **extra):
-        return self.lancar(nome, valor, tipo, primeira, modo="adicionar", diferenca_esperada=0, **extra)
+        return self.lancar(nome, valor, tipo, primeira, modo="adicionar", **extra)
 
-    def detalhar(self, nome, valor, tipo="unica", primeira="2026-09", **extra):
-        return self.lancar(nome, valor, tipo, primeira, modo="detalhar", **extra)
+    def detalhar(self, nome, valor, tipo="unica", primeira="2026-09", categoria=None, **extra):
+        """O Detalhar compra de verdade (recusa sem gravar quando não cabe; D4)."""
+        return supercontas.detalhar_compra(self.nubank, nome, valor, tipo, primeira,
+                                           categoria_id=self.cat[categoria] if categoria else None, **extra)
+
+    def excedente_gerado(self, nome, valor, **extra):
+        """PREPARAÇÃO: compras acima do total, o estado que só a geração automática produz (D4, 7.2)."""
+        return self.lancar(nome, valor, modo="detalhar", **extra)
 
     def plano(self, valor, tipo="unica", primeira="2026-09", modo="detalhar", **extra):
         return supercontas.planejar_compra(self.nubank, valor, tipo, primeira, modo=modo, **extra)
@@ -87,7 +94,7 @@ class TestAdicionarCompra(TesteModos):
         self.assertEqual((ultimas[0], ultimas[-1], len(ultimas)), ("2026-09", "2027-09", 13))
 
     def test_fatura_pendente_de_conciliacao_continua_com_o_mesmo_excedente(self):
-        self.detalhar("Feira", 600.0)  # 1000 > 900: pendente (decisão 9)
+        self.excedente_gerado("Feira", 600.0)  # 1000 > 900: pendente (decisão 9; D4, 7.2)
         self.assertEqual(self.fatura()["excedente"], 100.0)
         self.adicionar("Presente", 50.0)
         f = self.fatura()
@@ -96,11 +103,11 @@ class TestAdicionarCompra(TesteModos):
 
 class TestDetalharCompra(TesteModos):
     def test_unica_menor_que_o_disponivel(self):  # testes 2, 4 e 13
-        self.detalhar("Farmácia", 200.0, diferenca_esperada=0)
+        self.detalhar("Farmácia", 200.0)
         self.assertEqual(self.valores(), (900.0, 600.0, 300.0))
 
     def test_exatamente_o_disponivel(self):  # teste 3
-        self.detalhar("Farmácia", 500.0, diferenca_esperada=0)
+        self.detalhar("Farmácia", 500.0)
         self.assertEqual(self.valores(), (900.0, 900.0, 0.0))
         self.assertFalse(self.fatura()["pendente_conciliacao"])
 
@@ -112,30 +119,35 @@ class TestDetalharCompra(TesteModos):
         self.assertEqual((f["livre"], f["usa"], f["diferenca"], f["total_antes"], f["total_depois"]),
                          (200.0, 200.0, 150.0, 900.0, 1050.0))
         antes = self.foto()
-        with self.assertRaises(supercontas.DiferencaAlteradaError):
-            self.detalhar("Farmácia", 350.0, diferenca_esperada=0)
+        with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError) as erro:
+            self.detalhar("Farmácia", 350.0)
+        self.assertEqual(erro.exception.faturas, [{"competencia": "2026-09", "valor": 350.0, "livre": 200.0}])
         self.assertEqual(self.foto(), antes)
 
-    def test_confirmar_acrescenta_so_a_diferenca(self):  # teste 6
-        self.lancar("Mercado 2", 300.0)
-        self.detalhar("Farmácia", 350.0, acrescentar_diferenca=True, diferenca_esperada=150.0)
-        self.assertEqual(self.valores(), (1050.0, 1050.0, 0.0))
-        self.assertFalse(self.fatura()["pendente_conciliacao"])
+    def test_nao_existe_confirmacao_que_acrescente_o_total(self):  # D4 (substitui o antigo teste 6)
+        import inspect
+        for funcao in (supercontas.criar_lancamento, supercontas.detalhar_compra, supercontas.editar_lancamento):
+            parametros = inspect.signature(funcao).parameters
+            self.assertNotIn("acrescentar_diferenca", parametros)
+            self.assertNotIn("diferenca_esperada", parametros)
+        self.assertFalse(hasattr(supercontas, "acrescentar_excedente"))
 
-    def test_acrescentar_nao_resolve_um_excedente_anterior_em_silencio(self):
-        self.detalhar("Feira", 600.0)  # pendente: 1000 > 900
+    def test_detalhar_numa_fatura_com_excedente_gerado_e_recusado(self):
+        self.excedente_gerado("Feira", 600.0)  # 1000 > 900 (só por geração: D4, 7.2)
         self.assertEqual(self.plano(80.0)["diferenca"], 80.0)  # não há não detalhado livre
-        self.detalhar("Pão", 80.0, acrescentar_diferenca=True, diferenca_esperada=80.0)
+        antes = self.foto()
+        with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError):
+            self.detalhar("Pão", 80.0)
+        self.assertEqual(self.foto(), antes)
         f = self.fatura()
-        self.assertEqual((f["total"], f["excedente"], f["pendente_conciliacao"]), (980.0, 100.0, True))
+        self.assertEqual((f["total"], f["excedente"], f["pendente_conciliacao"]), (900.0, 100.0, True))
 
-    def test_diferenca_mudou_desde_a_confirmacao(self):
+    def test_deixou_de_caber_entre_o_plano_e_a_gravacao(self):
         self.assertEqual(self.plano(300.0)["diferenca"], 0.0)
         self.lancar("Outra tela", 400.0)  # alguém detalhou no meio: sobram 100
         antes = self.foto()
-        with self.assertRaises(supercontas.DiferencaAlteradaError) as erro:
-            self.detalhar("Farmácia", 300.0, acrescentar_diferenca=True, diferenca_esperada=0.0)
-        self.assertEqual(erro.exception.diferenca, 200.0)
+        with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError):
+            self.detalhar("Farmácia", 300.0)
         self.assertEqual(self.foto(), antes)
 
     def test_parcelada_consome_o_nao_detalhado_de_cada_fatura(self):  # teste 10
@@ -146,10 +158,12 @@ class TestDetalharCompra(TesteModos):
                          [("2026-09", 200.0, 0.0), ("2026-10", 200.0, 0.0), ("2026-11", 100.0, 100.0)])
         self.assertEqual(plano["diferenca"], 100.0)
         antes = self.foto()
-        with self.assertRaises(supercontas.DiferencaAlteradaError):
-            self.detalhar("TV", 600.0, "parcelada", parcelas=3, diferenca_esperada=0)
+        with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError):
+            self.detalhar("TV", 600.0, "parcelada", parcelas=3)
         self.assertEqual(self.foto(), antes)  # nem a série fica solta
-        self.detalhar("TV", 600.0, "parcelada", parcelas=3, acrescentar_diferenca=True, diferenca_esperada=100.0)
+        # D4: a regularização é a revisão EXPLÍCITA do total (Editar superconta); depois, cabe.
+        supercontas.editar_superconta(self.nubank, "2026-11", "Cartão do Nubank", total=200.0)
+        self.detalhar("TV", 600.0, "parcelada", parcelas=3)
         self.assertEqual(self.valores("2026-09"), (900.0, 600.0, 300.0))
         self.assertEqual(self.valores("2026-10"), (300.0, 200.0, 100.0))
         self.assertEqual(self.valores("2026-11"), (200.0, 200.0, 0.0))
@@ -160,7 +174,7 @@ class TestDetalharCompra(TesteModos):
         self.assertEqual([(f["competencia"], f["existe"], f["estimativa"], f["acrescimo"]) for f in plano["faturas"]],
                          [("2026-09", True, False, 0.0), ("2026-10", False, True, 200.0),
                           ("2026-11", False, True, 200.0)])
-        self.detalhar("TV", 600.0, "parcelada", parcelas=3, diferenca_esperada=0)
+        self.detalhar("TV", 600.0, "parcelada", parcelas=3)
         self.assertEqual(self.valores("2026-09"), (900.0, 600.0, 300.0))
         self.assertEqual(self.fatura("2026-10")["total"], 200.0)
 
@@ -169,8 +183,12 @@ class TestDetalharCompra(TesteModos):
         plano = self.plano(100.0, "mensal", termino="2026-10")
         self.assertEqual([(f["competencia"], f["diferenca"]) for f in plano["faturas"]],
                          [("2026-09", 0.0), ("2026-10", 50.0)])
-        self.detalhar("Academia", 100.0, "mensal", termino="2026-10", acrescentar_diferenca=True,
-                      diferenca_esperada=50.0)
+        antes = self.foto()
+        with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError):
+            self.detalhar("Academia", 100.0, "mensal", termino="2026-10")
+        self.assertEqual(self.foto(), antes)
+        supercontas.editar_superconta(self.nubank, "2026-10", "Cartão do Nubank", total=100.0)  # D4: explícito
+        self.detalhar("Academia", 100.0, "mensal", termino="2026-10")
         self.assertEqual(self.valores("2026-09"), (900.0, 500.0, 400.0))
         self.assertEqual(self.valores("2026-10"), (100.0, 100.0, 0.0))
         plano = self.plano(30.0, "anual")
@@ -202,7 +220,7 @@ class TestProtecoes(TesteModos):
         self.pagar_parcial("2026-09", 300.0)
         registros = self.registros_de_pagamento()
         self.adicionar("Presente", 200.0)
-        self.detalhar("Farmácia", 100.0, diferenca_esperada=0)
+        self.detalhar("Farmácia", 100.0)
         f = self.fatura()
         self.assertEqual((f["total"], f["total_pago"], f["saldo_devedor"], f["status"]),
                          (1100.0, 300.0, 800.0, "pendente"))
@@ -212,7 +230,7 @@ class TestProtecoes(TesteModos):
         supercontas.marcar_fatura_como_paga(self.nubank, "2026-09", "2026-09-10")
         registros = self.registros_de_pagamento()
         # Detalhar dentro do total: a fatura continua paga.
-        self.detalhar("Farmácia", 100.0, diferenca_esperada=0)
+        self.detalhar("Farmácia", 100.0)
         self.assertEqual(self.fatura()["status"], "pago")
         # Adicionar: o total sobe e ela volta a Pendente pelo saldo (decisão 4).
         self.assertTrue(self.plano(200.0, modo="adicionar")["faturas"][0]["paga"])
@@ -252,14 +270,14 @@ class TestProtecoes(TesteModos):
         antes = comuns()
         self.assertEqual([c[0] for c in antes], [luz])
         self.adicionar("Presente", 200.0)
-        self.detalhar("TV", 600.0, "parcelada", parcelas=3, diferenca_esperada=0)
+        self.detalhar("TV", 600.0, "parcelada", parcelas=3)
         self.adicionar("Internet", 100.0, "mensal")
         self.assertEqual(comuns(), antes)
 
     def test_grafico_e_totais(self):  # teste 17
         supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", self.cat["Cartão de crédito"])
         self.adicionar("Presente", 200.0, categoria="Lazer")
-        self.detalhar("Remédio", 100.0, categoria="Saúde", diferenca_esperada=0)
+        self.detalhar("Remédio", 100.0, categoria="Saúde")
         gastos = {g["nome"]: g["total"] for g in db.gastos_por_categoria(self.usuario, "2026-09-01", "2026-09-30")}
         # Mercado (sem categoria) e o não detalhado (400) somam na categoria da superconta.
         self.assertEqual(gastos, {"Lazer": 200.0, "Saúde": 100.0, "Cartão de crédito": 800.0})

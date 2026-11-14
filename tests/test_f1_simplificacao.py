@@ -89,7 +89,7 @@ class TestAdicionarEDetalhar(TesteSimplificacao):
         self.assertEqual(erro.exception.faturas, [{"competencia": "2026-09", "valor": 350.0, "livre": 200.0}])
         self.assertEqual(str(erro.exception),
                          "Esta fatura possui R$ 200,00 em compras não detalhadas, mas a compra informada é de "
-                         "R$ 350,00. Corrija o valor ou registre a despesa como uma nova compra.")
+                         "R$ 350,00. Nada foi salvo. Corrija o valor ou, se o total da fatura mudou, revise-o em Editar superconta.")
 
     def test_um_centavo_acima_tambem_e_recusado(self):
         with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError):
@@ -125,10 +125,10 @@ class TestAdicionarEDetalhar(TesteSimplificacao):
         self.assertEqual((l["valor"], l["categoria_id"], l["descricao"], l["data_compra"]),
                          (350.0, self.cat["Moradia"], "Sala nova", "2026-09-10"))
 
-    def test_detalhar_nao_aceita_acrescentar_a_diferenca(self):
-        with self.assertRaises(supercontas.ValorInvalidoError):
-            criar_lancamento_prototipo(self.nubank, "X", 10.0, "unica", "2026-09", modo="detalhar",
-                                         acrescentar_diferenca=True, exigir_que_caiba=True)
+    def test_detalhar_nao_aceita_acrescentar_a_diferenca(self):  # D4: o parâmetro nem existe mais
+        with self.assertRaises(TypeError):
+            supercontas.criar_lancamento(self.nubank, "X", 10.0, "unica", "2026-09", modo="detalhar",
+                                         acrescentar_diferenca=True)
 
     def test_recusa_tambem_dentro_da_transacao(self):  # item 10: valores mudaram entre o plano e a gravação
         antes = self.foto()
@@ -167,8 +167,9 @@ class TestParceladasERecorrentes(TesteSimplificacao):
         with self.assertRaises(supercontas.DetalhamentoAcimaDoDisponivelError) as erro:
             self.detalhar("TV", 960.0, "parcelada", parcelas=3)  # 320 por fatura
         self.assertEqual([f["competencia"] for f in erro.exception.faturas], ["2026-09", "2026-10", "2026-11"])
-        self.assertEqual(str(erro.exception), "A compra não cabe nas compras não detalhadas de 3 faturas. Corrija o "
-                                              "valor ou registre a despesa como uma nova compra.")
+        self.assertEqual(str(erro.exception), "A compra não cabe nas compras não detalhadas de 3 faturas. Nada foi "
+                                              "salvo. Corrija o valor ou, se o total da fatura mudou, revise-o em "
+                                              "Editar superconta.")
 
     def test_parcelada_como_nova_soma_cada_parcela_na_sua_competencia(self):  # itens 7 e 9
         self.adicionar("TV", 450.0, "parcelada", parcelas=3)
@@ -307,15 +308,19 @@ class TestPagamentosDaFatura(TesteSimplificacao):
         supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-09", 50000, descricao="Metade")
         with self.assertRaises(supercontas.FaturaComPagamentosError):
             supercontas.remover_total(self.nubank, "2026-09")
-        supercontas.excluir_lancamento(self.fatura()["lancamentos"][0]["id"])  # total informado fica
-        with self.assertRaises(db.ValorMenorQuePagoError):
-            supercontas.definir_total(self.nubank, "2026-09", 400.0)  # nunca abaixo do pago
+        with self.assertRaises(supercontas.HistoricoProtegidoError):  # D5 (8.1): fatura com pagamento
+            supercontas.excluir_lancamento(self.fatura()["lancamentos"][0]["id"])
+        # Nunca abaixo das compras (700) nem do pago (500); "abaixo do pago" sozinho: test_f1_613_decisoes.
+        with self.assertRaises(supercontas.TotalMenorQueLancamentosError):
+            supercontas.definir_total(self.nubank, "2026-09", 400.0)
         with self.assertRaises(pagamentos.PagamentoAcimaDoSaldoError):
             supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-09", 50000, descricao="Demais")
-        self.lancar("Antiga", 1000.0)  # conciliação pendente (regra antiga): pagamento continua bloqueado
-        with self.assertRaises(supercontas.FaturaPendenteDeConciliacaoError):
-            supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-09", 100, descricao="Bloqueado")
-        self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_pagamentos_descricao")[0][0], 1)
+        self.lancar("Antiga", 1000.0)  # compras acima do total (só por geração: D4, 7.2)
+        saldo = round(self.fatura()["saldo_devedor"] * 100)
+        with self.assertRaises(supercontas.FaturaPendenteDeConciliacaoError):  # D4 (7.3): quitar, não
+            supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-09", saldo, descricao="Bloqueado")
+        supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-09", 100, descricao="Parcial")  # parcial, sim
+        self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_pagamentos_descricao")[0][0], 2)
 
     def test_detalhar_e_adicionar_com_pagamentos(self):  # item 16
         supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-09", 90000, descricao="Tudo")
@@ -479,76 +484,53 @@ class TestValorMaiorQueOTotal(TesteTelasSimplificacao):
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
         self.assertEqual(self.valores(), (800.0, 800.0, 0.0))
 
-    def test_adicionar_como_nova_exige_confirmacao_e_usa_o_valor_integral(self):  # itens 7 e 8
+    def test_sem_adicionar_como_nova_e_orienta_editar_superconta(self):  # D4 (substitui os itens 7 e 8)
         pagina = self.abrir()
         self.abrir_detalhar(pagina)
         self.preencher(pagina, "Sofá", "350,00", categoria="Moradia", descricao="Sala")
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Adicionar como nova"))
         dialogo = self.dialogo(pagina)
-        self.assertEqual(dialogo.data, "f1_dialogo_confirmar_como_nova")
-        self.assertEqual(dialogo.title.value, "Adicionar como nova compra?")
-        for data, esperado in (("f1_como_nova_atual", "R$ 800,00"), ("f1_como_nova_nao_detalhado", "R$ 260,00"),
-                               ("f1_como_nova_compra", "+ R$ 350,00"), ("f1_como_nova_total", "R$ 1.150,00")):
-            self.assertIn(esperado, self.textos(pagina, self.por_data(pagina, data, raiz=dialogo)))
-        self.assertEqual(self.contar("Sofá"), 0)  # ainda nada gravado
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Voltar"))  # volta ao formulário, sem gravar
-        self.assertEqual(self.campo(pagina, "Valor da compra").value, "350,00")
+        self.assertEqual(dialogo.data, "f1_dialogo_valor_maior")
+        self.assertEqual([a.content for a in dialogo.actions], ["Revisar compra"])
+        self.assertIn("revise-o em Editar superconta", " ".join(self.textos(pagina, self.por_data(
+            pagina, "f1_orientacao_valor_maior", raiz=dialogo))))
         self.assertEqual(self.contar("Sofá"), 0)
-        self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Adicionar como nova"))
-        with mock.patch.object(supercontas, "adicionar_compra", wraps=supercontas.adicionar_compra) as adicionar:
-            self.clicar(pagina, self.botao_no_dialogo(pagina, "Confirmar e adicionar"))
-        adicionar.assert_called_once()
-        self.assertIsNotNone(self.por_data(pagina, "f1_tela_detalhes_superconta"))
-        self.assertEqual(self.valores(), (1150.0, 890.0, 260.0))  # integral; não detalhado intacto
-        sofa = next(l for l in supercontas.obter_fatura(self.sc, "2026-09")["lancamentos"] if l["nome"] == "Sofá")
-        self.assertEqual((sofa["valor"], sofa["categoria_id"], sofa["descricao"]), (350.0, self.cat["Moradia"], "Sala"))
+        self.assertEqual(self.valores(), (800.0, 540.0, 260.0))
 
-    def test_parcelada_como_nova_em_cada_competencia(self):  # item 9
+    def test_parcelada_que_nao_cabe_lista_cada_fatura_e_nao_grava(self):  # item 9
         pagina = self.abrir()
         supercontas.definir_total(self.sc, "2026-10", 150.0)  # compras 140: sobram 10
         supercontas.definir_total(self.sc, "2026-11", 150.0)
         self.abrir_detalhar(pagina)
         self.preencher(pagina, "Sofá", "300,00", "parcelada", 3)
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Adicionar como nova"))
         dialogo = self.dialogo(pagina)
-        for competencia, total in (("2026-09", "Total: R$ 800,00 → R$ 900,00"),
-                                   ("2026-10", "Total: R$ 150,00 → R$ 250,00"),
-                                   ("2026-11", "Total: R$ 150,00 → R$ 250,00")):
-            self.assertIn(total, self.textos(pagina, self.por_data(pagina, f"f1_como_nova_{competencia}", raiz=dialogo)))
-        self.assertIn("+ R$ 300,00", self.textos(pagina, self.por_data(pagina, "f1_como_nova_impacto", raiz=dialogo)))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Confirmar e adicionar"))
+        self.assertEqual(dialogo.data, "f1_dialogo_valor_maior")
+        for competencia in ("2026-10", "2026-11"):  # setembro (260 livres) comporta os 100
+            self.assertIsNotNone(self.por_data(pagina, f"f1_fatura_sem_espaco_{competencia}", raiz=dialogo))
+        self.assertEqual([a.content for a in dialogo.actions], ["Revisar compra"])
+        self.assertEqual(self.contar("Sofá"), 0)
         self.assertEqual([self.valores(c) for c in ("2026-09", "2026-10", "2026-11")],
-                         [(900.0, 640.0, 260.0), (250.0, 240.0, 10.0), (250.0, 240.0, 10.0)])
+                         [(800.0, 540.0, 260.0), (150.0, 140.0, 10.0), (150.0, 140.0, 10.0)])
 
-    def test_recorrente_como_nova_com_previsao(self):  # item 9: a previsão recebe o valor integral
+    def test_recorrente_que_nao_cabe_nao_grava(self):  # item 9
         pagina = self.abrir()
         self.abrir_detalhar(pagina)
         self.preencher(pagina, "Academia", "300,00", "mensal")  # setembro só tem 260
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
         self.assertIn("A fatura de setembro de 2026 possui R$ 260,00 em compras não detalhadas, mas esta compra "
                       "põe R$ 300,00 nela.", self.textos(pagina, self.dialogo(pagina)))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Adicionar como nova"))
-        dialogo = self.dialogo(pagina)
-        self.assertIn("Sem total informado: entra na previsão.",
-                      self.textos(pagina, self.por_data(pagina, "f1_como_nova_2026-10", raiz=dialogo)))
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Confirmar e adicionar"))
-        self.assertEqual(self.valores()[0], 1100.0)
-        self.assertEqual(supercontas.obter_fatura(self.sc, "2026-10")["total"], 440.0)  # previsão: 140 + 300
+        self.assertEqual(self.contar("Academia"), 0)
+        self.assertEqual(supercontas.obter_fatura(self.sc, "2026-10")["total"], 140.0)
 
     def test_acoes_com_texto_e_teclado(self):  # item 18
         pagina = self.abrir()
         self.abrir_detalhar(pagina)
         self.preencher(pagina, "Sofá", "350,00")
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
-        for _ in range(2):
-            for acao in self.dialogo(pagina).actions:
-                self.assertTrue(isinstance(acao.content, str) and acao.content)
-                self.assertIsNot(acao.disabled, True)
-            if self.dialogo(pagina).data == "f1_dialogo_valor_maior":
-                self.clicar(pagina, self.botao_no_dialogo(pagina, "Adicionar como nova"))
+        for acao in self.dialogo(pagina).actions:
+            self.assertTrue(isinstance(acao.content, str) and acao.content)
+            self.assertIsNot(acao.disabled, True)
 
 
 class TestDescricaoDoPagamentoNaTela(TesteTelasSimplificacao):
@@ -662,9 +644,7 @@ class TestLegibilidadeDaSimplificacao(TesteTelasSimplificacao):
         self.preencher(pagina, "Sofá", "350,00")
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_compra"))
         self.registrar(pagina, f"Valor maior que o total da fatura ({largura})", paleta)
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Adicionar como nova"))
-        self.registrar(pagina, f"Adicionar como nova compra? ({largura})", paleta)
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Voltar"))
+        self.clicar(pagina, self.botao_no_dialogo(pagina, "Revisar compra"))  # D4: a única ação
         self.clicar(pagina, self.botao(pagina, "Cancelar"))
         self.clicar(pagina, self.por_data(pagina, "f1_pagamento_parcial"))
         self.registrar(pagina, f"Pagamento parcial ({largura})", paleta)
