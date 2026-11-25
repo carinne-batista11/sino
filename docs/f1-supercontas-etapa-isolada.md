@@ -4,6 +4,8 @@ Protótipo isolado, sem integração: branch `f1-613`, criada a partir da Sino 6
 o que foi concluído e validado, o que ficou de fora e as condições para uma futura integração ao Sino oficial.
 Não é nota de versão: a F1 não foi publicada.
 
+Atualizado em 25/11/2026 com as melhorias M01–M03 (seção 8), aprovadas pela autora e consolidadas no protótipo.
+
 ## 1. Escopo funcional concluído
 
 - **Superconta:** uma conta que agrupa compras e gera uma fatura por competência (mês de vencimento).
@@ -57,7 +59,8 @@ Não é nota de versão: a F1 não foi publicada.
 
 ## 4. Testes e validações
 
-- **Suíte automatizada completa:** 2.672 testes, todos aprovados, sem falhas. A base 6.13.1 tinha 2.052. Os testes
+- **Suíte automatizada completa (13/11):** 2.672 testes, todos aprovados, sem falhas. Em 25/11, com M01–M03:
+  2.692, todos aprovados (seção 8). A base 6.13.1 tinha 2.052. Os testes
   da F1 incluem `test_f1_d1d7.py` (56) e `test_f1_c1c3.py` (13).
 - **Verificações financeiras:** 85/85 nos cenários T1–T7 da validação final, com valores antes e depois.
 - **Simulação de invariantes:** cerca de 12.000 operações aleatórias sem violação. As recusas foram conferidas sem
@@ -88,6 +91,10 @@ Não é nota de versão: a F1 não foi publicada.
 - **Navegação completa só por teclado:** não validada.
 - **Ajustes de interface posteriores:** os que vierem da avaliação de uso.
 - **Superconta de contas pagas:** reservada para outra etapa.
+- **M04 (registrada em 25/11, não implementada):** preservar em Início a competência selecionada depois de salvar
+  ou cancelar a criação de uma conta (hoje Início volta ao mês atual).
+- **M05 (registrada em 25/11, não implementada):** uniformidade do layout das linhas de conta em larguras
+  intermediárias (cerca de 418 a 453 px), em que só a linha com "Valor pendente" se empilha.
 
 ## 6. Estado do protótipo
 
@@ -98,6 +105,7 @@ Não é nota de versão: a F1 não foi publicada.
   - `f1-613-etapa1a`, `f1-613-etapa1b` e `f1-613-etapa1c`;
   - `f1-613-d1d7-inicio`.
 - Encerramento: tag local `f1-613-etapa-isolada-concluida`.
+- Melhorias M01–M03 (25/11/2026): tag local `f1-613-m01m03-consolidado` (a anterior foi mantida).
 - O Sino oficial continua na 6.13.1 (`12ed8c8`), sem nenhuma alteração da F1.
 
 ## 7. Condições para uma futura integração oficial
@@ -108,3 +116,34 @@ Não é nota de versão: a F1 não foi publicada.
    uma cópia do banco pessoal, com cópia de recuperação verificada antes.
 3. Nova validação de interface no ramo oficial, no mínimo em 380 e 1000 px, nos temas claro e escuro.
 4. Documentação da versão (notas, ERS e manual) atualizada só no momento da integração.
+
+## 8. Melhorias M01–M03 (25/11/2026)
+
+Identificadas no uso manual e aprovadas pela autora depois da avaliação manual do protótipo (25/11/2026). Só
+apresentação: nenhuma regra financeira, decisão D1–D7 ou correção C1–C3 foi alterada.
+
+- **M01 — Calendário de vencimento contextual.** Na criação de conta, o calendário de vencimento abre na competência
+  exibida em Início enquanto o campo está vazio, com o mesmo dia de hoje limitado ao último dia do mês
+  (`data_inicial_do_calendario`). Vale para a Conta comum (Única, Parcelada, Recorrente mensal e anual) e para a
+  Superconta. Abrir não preenche o campo; cancelar não o altera; uma data escolhida volta marcada ao reabrir; a
+  data gravada é a escolhida. Continuam como antes: a Nova conta aberta pela tela Categorias (abre em hoje), Editar
+  conta, a data da compra (até hoje) e o vencimento de Editar superconta (só o mês da fatura).
+- **M02 — Ícones das contas descendentes.** As compras nos Detalhes da superconta usam o mesmo `avatar_categoria`
+  das contas comuns. Regra confirmada pela autora: categoria própria → ícone da própria categoria; sem ela,
+  categoria herdada da superconta → ícone da herdada (a mesma do chip); sem nenhuma → ícone padrão. "Compras não
+  detalhadas" mantém o ícone de ação.
+- **M03 — "Valor pendente" em Início.** A coluna de valor da linha de conta tem a largura do próprio valor
+  (`largura_do_valor_na_linha`): "Valor pendente" e valores acima de R$ 99.999,99 numa linha só, alinhados à direita
+  com o status embaixo. Na linha empilhada (janelas estreitas), à esquerda, como os demais valores.
+
+**Validação:** `tests/test_m01_m03.py` (20 testes); suíte completa com 2.692 testes, todos aprovados (2.672 + 20).
+Interface real em 1000×900 (fluxos do calendário, persistência e virada de ano) e comparações antes/depois de
+Início e Detalhes em 320, 360, 380, 768, 1000 e 1360 px, nos temas claro e escuro.
+
+**Recuperação após queda de energia:** o trabalho foi interrompido em 25/11/2026 (~16:12) durante o teste de
+interface da persistência. O diagnóstico só de leitura encontrou o código íntegro, quatro capturas vazias e um
+journal quente num banco descartável; nada foi restaurado ou descartado. O trabalho foi retomado do ponto da
+interrupção, sem refazer o que já estava válido.
+
+**Observações para manutenção futura:** M04 e M05 (seção 5).
+

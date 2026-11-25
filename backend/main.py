@@ -1353,11 +1353,27 @@ _LARGURA_ACAO_NA_LINHA = 40
 _ESPACO_NA_LINHA = 10
 
 
-def linha_de_conta_empilhada(largura_pagina, quantidade_de_acoes=0):
-    """True: a linha de conta se empilha (5.52). Largura desconhecida conta como larga."""
+def largura_do_valor_na_linha(texto_do_valor):
+    """
+    M03 (25/11/2026): largura da coluna de valor e status da linha de conta para o
+    valor caber numa linha só. O mínimo continua _LARGURA_VALOR_STATUS (cabe até
+    "R$ 99.999,99"); "Valor pendente" e valores maiores ganham a largura de que
+    precisam, estimada por excesso (Roboto 15 px negrito: algarismo 8,6 px; ponto e
+    vírgula 4,2; espaço 4,0; letra ou símbolo 9,5). A borda direita da coluna não
+    muda (o nome ao lado é que cede o espaço), então valor e status continuam
+    alinhados à direita com os das outras linhas.
+    """
+    estimada = sum(8.6 if c.isdigit() else 4.2 if c in ".," else 4.0 if c == " " else 9.5
+                   for c in (texto_do_valor or ""))
+    return max(_LARGURA_VALOR_STATUS, math.ceil(estimada))
+
+
+def linha_de_conta_empilhada(largura_pagina, quantidade_de_acoes=0, largura_valor=_LARGURA_VALOR_STATUS):
+    """True: a linha de conta se empilha (5.52). Largura desconhecida conta como larga.
+    `largura_valor` (M03): a da coluna de valor desta linha (largura_do_valor_na_linha)."""
     if not isinstance(largura_pagina, (int, float)):
         return False
-    ocupado = (_MARGENS_DA_LINHA + _LARGURA_VALOR_STATUS + _ESPACO_NA_LINHA
+    ocupado = (_MARGENS_DA_LINHA + largura_valor + _ESPACO_NA_LINHA
                + quantidade_de_acoes * (_LARGURA_ACAO_NA_LINHA + _ESPACO_NA_LINHA))
     return largura_pagina - ocupado < LARGURA_MINIMA_NOME_NA_LINHA
 
@@ -1371,11 +1387,12 @@ _LARGURA_ICONE_NA_LINHA = 36
 LARGURA_MINIMA_NOME_COM_ICONE = 160
 
 
-def linha_com_icone_de_categoria(largura_pagina, quantidade_de_acoes=0):
-    """True: a linha de conta mostra o ícone da categoria. Largura desconhecida conta como larga."""
+def linha_com_icone_de_categoria(largura_pagina, quantidade_de_acoes=0, largura_valor=_LARGURA_VALOR_STATUS):
+    """True: a linha de conta mostra o ícone da categoria. Largura desconhecida conta como larga.
+    `largura_valor` (M03): a da coluna de valor desta linha (largura_do_valor_na_linha)."""
     if not isinstance(largura_pagina, (int, float)):
         return True
-    ocupado = (_MARGENS_DA_LINHA + _LARGURA_VALOR_STATUS + _ESPACO_NA_LINHA
+    ocupado = (_MARGENS_DA_LINHA + largura_valor + _ESPACO_NA_LINHA
                + quantidade_de_acoes * (_LARGURA_ACAO_NA_LINHA + _ESPACO_NA_LINHA)
                + _LARGURA_ICONE_NA_LINHA + _ESPACO_NA_LINHA)
     return largura_pagina - ocupado >= LARGURA_MINIMA_NOME_COM_ICONE
@@ -1600,6 +1617,23 @@ def criar_seletor_data(**opcoes):
     """`ft.DatePicker` com os textos em português (TEXTOS_CALENDARIO); a data
     continua digitável pelo lápis (modo de entrada padrão do Flutter)."""
     return ft.DatePicker(**TEXTOS_CALENDARIO, **opcoes)
+
+
+def data_inicial_do_calendario(competencia, hoje, primeira=date(2000, 1, 1), ultima=date(2100, 12, 31)):
+    """
+    M01 (25/11/2026): dia em que o calendário de vencimento da criação abre quando o
+    campo ainda está vazio. `competencia` = (ano, mês) exibido em Início, ou None.
+    Sem competência ou no mês de hoje: hoje (como antes). Em outro mês: o mesmo dia
+    de hoje nesse mês, limitado ao último dia dele (dia 31 abre em 30/04, 28/02 ou
+    29/02 em ano bissexto). O Flutter abre o calendário no mês desse dia e o deixa
+    marcado, como já fazia com hoje; o campo só muda quando a pessoa confirma.
+    """
+    if competencia:
+        ano, mes = competencia
+        base = date(ano, mes, min(hoje.day, monthrange(ano, mes)[1]))
+    else:
+        base = hoje
+    return min(max(base, primeira), ultima)
 
 
 def icone_com_nome(icone, nome, cor, tamanho=None):
@@ -6558,8 +6592,14 @@ def main(page: ft.Page):
             # de linhas), quebrando entre palavras; uma palavra que não caiba
             # quebra entre caracteres percebidos (quebra de linha do Flutter).
             quantidade_de_acoes = int(acao_editar) + int(acao_rapida_pagamento)
-            empilhada = linha_de_conta_empilhada(page.width, quantidade_de_acoes)
-            com_icone = not empilhada and linha_com_icone_de_categoria(page.width, quantidade_de_acoes)
+            # M03 (25/11/2026): a coluna de valor tem a largura do próprio valor ("Valor pendente" e
+            # valores acima de 99.999,99 numa linha só), e a decisão de empilhar e de mostrar o ícone
+            # considera essa largura -- o nome continua com o mínimo de sempre.
+            texto_valor = texto_do_valor(conta)
+            largura_valor = largura_do_valor_na_linha(texto_valor)
+            empilhada = linha_de_conta_empilhada(page.width, quantidade_de_acoes, largura_valor)
+            com_icone = not empilhada and linha_com_icone_de_categoria(page.width, quantidade_de_acoes,
+                                                                       largura_valor)
             nome_e_subtitulo = ft.Column(
                 controls=[
                     ft.Text(conta["nome"], size=15, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
@@ -6577,8 +6617,11 @@ def main(page: ft.Page):
                 ft.Column(
                     controls=[
                         # Sino 6.12 (Etapa 8, V5): "Valor pendente" no lugar do valor, nunca "R$ 0,00".
-                        ft.Text(texto_do_valor(conta), size=15, weight=ft.FontWeight.BOLD,
-                                 color=cores.texto_principal),
+                        # M03: alinhado à direita como os demais valores (também se, num caso extremo,
+                        # o texto ainda precisar quebrar); na linha empilhada, à esquerda, como antes.
+                        ft.Text(texto_valor, size=15, weight=ft.FontWeight.BOLD,
+                                color=cores.texto_principal, data="valor_da_linha",
+                                text_align=ft.TextAlign.LEFT if empilhada else ft.TextAlign.RIGHT),
                         ft.Text(rotulo_status, size=12, color=cor, weight=ft.FontWeight.W_500),
                     ],
                     horizontal_alignment=ft.CrossAxisAlignment.START if empilhada else ft.CrossAxisAlignment.END,
@@ -6593,7 +6636,7 @@ def main(page: ft.Page):
             # ficam à esquerda da segunda, com os botões à direita.
             controles_linha[0].expand = True
             if not empilhada:
-                controles_linha[1].width = _LARGURA_VALOR_STATUS
+                controles_linha[1].width = largura_valor  # M03: antes, sempre _LARGURA_VALOR_STATUS
             if com_icone and quantidade_de_acoes:
                 # 6.13 (E2): divisor fino entre o valor e os botões (protótipo aprovado).
                 controles_linha.append(ft.Container(width=1, height=34, bgcolor=cores.divisor))
@@ -7016,7 +7059,7 @@ def main(page: ft.Page):
             style=ft.ButtonStyle(bgcolor=cores.acao_primaria, shape=ft.CircleBorder(),
                                  side=foco_visivel(cores.texto_principal, 3)),
             data="nova_conta",
-            on_click=lambda e: mostrar_tela_nova_conta(),
+            on_click=lambda e: mostrar_tela_nova_conta(competencia=tuple(mes_atual)),  # M01
         )
         # O círculo verde também no Container (mesmo tamanho): o fundo real do ícone
         # fica explícito para a verificação de contraste (RNF09).
@@ -10315,12 +10358,14 @@ def main(page: ft.Page):
             return ft.Row(tight=True, spacing=0, alignment=ft.MainAxisAlignment.END,
                           vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=areas)
 
-        def linha_compra(icone_ou_emoji, nome, chip, valor, quitada, menu, ao_clicar, data, dica=None, pendente=False):
-            avatar = ft.Container(
+        def linha_compra(icone_ou_avatar, nome, chip, valor, quitada, menu, ao_clicar, data, dica=None, pendente=False):
+            # M02 (25/11/2026): a compra (conta descendente) recebe o avatar pronto da categoria
+            # (avatar_categoria, o mesmo das contas comuns em Início); só a linha "Compras não
+            # detalhadas", que não é uma compra, continua com o ícone de ação no círculo neutro.
+            avatar = icone_ou_avatar if isinstance(icone_ou_avatar, ft.Control) else ft.Container(
                 width=36, height=36, border_radius=18, alignment=ft.Alignment.CENTER,
                 bgcolor=ft.Colors.with_opacity(0.10, cores.detalhes_icone),
-                content=ft.Text(icone_ou_emoji, size=18) if isinstance(icone_ou_emoji, str)
-                else ft.Icon(icone_ou_emoji, size=20, color=cores.texto_principal))
+                content=ft.Icon(icone_ou_avatar, size=20, color=cores.texto_principal))
             celula_valor = celula_de_valor(valor, quitada, pendente)
             if lista_larga:
                 conteudo = ft.Row(spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
@@ -10360,8 +10405,10 @@ def main(page: ft.Page):
                 nome = ft.Text(spans=[ft.TextSpan(l["nome"], style=ft.TextStyle(weight=ft.FontWeight.BOLD))],
                                value=None, size=14, color=cores.texto_principal)
             cat = categorias.get(l["categoria_efetiva_id"])
+            # M02: categoria efetiva da compra -- a própria; sem ela, a herdada (regra da F1), a mesma do chip
+            # ao lado; sem nenhuma, o avatar padrão de "sem categoria" (avatar_categoria(None)).
             linhas_compras.append(linha_compra(
-                (cat or {}).get("icone") or ft.Icons.SHOPPING_CART_OUTLINED, nome,
+                avatar_categoria(cat, 36), nome,
                 chip_categoria(l["categoria_efetiva_id"], herdada=l["categoria_herdada"]), l["valor"], l["quitada"], acoes_da_compra(l),
                 lambda e, cid=l["id"]: mostrar_editar_compra(cid, mes_inicio), f"f1_compra_{l['id']}",
                 pendente=l["valor_pendente"]))
@@ -12042,7 +12089,9 @@ def main(page: ft.Page):
         ], rodape, "f1_editar_compra")
         atualizar()
 
-    def mostrar_tela_nova_conta(categoria_pre_selecionada=None):
+    def mostrar_tela_nova_conta(categoria_pre_selecionada=None, competencia=None):
+        # M01 (25/11/2026): `competencia` = (ano, mês) exibido em Início, onde o calendário de
+        # vencimento abre (Conta comum e Superconta) enquanto o campo está vazio; None = hoje.
         # PROTÓTIPO 6.13 (10/11/2026): Nova conta com os cartões Conta comum | Superconta, os quatro
         # tipos visíveis no formulário (R11), a faixa de cada modalidade, Valor fixo | Valor variável
         # no próprio formulário e o resumo estimado das parcelas. A lógica de salvar (validações,
@@ -12117,6 +12166,8 @@ def main(page: ft.Page):
         page.overlay.append(seletor_data)
 
         def abrir_seletor_data(e):
+            # M01: a data já escolhida, se houver; senão, a da competência de Início.
+            seletor_data.value = data_selecionada["valor"] or data_inicial_do_calendario(competencia, date.today())
             page.show_dialog(seletor_data)
 
         campo_data = ft.TextField(
@@ -12264,6 +12315,12 @@ def main(page: ft.Page):
         page.overlay.append(seletor_data_sc)
 
         def abrir_seletor_data_sc(e):
+            # M01: a data já escolhida (o campo guarda dd/mm/aaaa), se houver; senão, a da competência.
+            try:
+                escolhida = datetime.strptime(campo_data_sc.value or "", "%d/%m/%Y").date()
+            except ValueError:
+                escolhida = None
+            seletor_data_sc.value = escolhida or data_inicial_do_calendario(competencia, date.today())
             page.show_dialog(seletor_data_sc)
 
         campo_data_sc = ft.TextField(
