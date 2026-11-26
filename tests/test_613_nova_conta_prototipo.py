@@ -599,9 +599,10 @@ class TestSuperconta(Base):
     def setUp(self):
         super().setUp()
         self.clicar(self.com_data("modo_superconta"))
+        self.clicar(self.com_data("modalidade_credito"))  # F1 À Vista, E5: na Nova superconta, À vista vem escolhida
 
     def test_formulario_visual_e_mensagem(self):
-        self.assertTrue(self.selecionado(self.com_data("modo_superconta")))
+        self.assertTrue(self.selecionado(self.com_data("modalidade_credito")))  # E5: cartões de modalidade
         # F1 À Vista, E2 (D03): sem o seletor de Categoria (a superconta recebe a categoria da modalidade).
         self.assertEqual(self.rotulos(), ["Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
                                           "Detalhamento da fatura", "Descrição (opcional)"])
@@ -660,7 +661,7 @@ class TestSuperconta(Base):
         self.assertNotIn("garantir_tabelas", fonte)
 
     def test_voltar_a_conta_comum_preserva_o_formulario(self):
-        self.clicar(self.com_data("modo_comum"))
+        self.clicar(self.com_data("voltar_nova_superconta"))  # E5: o Voltar da Nova superconta volta à Nova conta
         self.assertTrue(self.selecionado(self.com_data("tipo_conta_unica")))
         self.assertTrue(self.existe("salvar_nova_conta"))
 

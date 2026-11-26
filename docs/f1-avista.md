@@ -242,3 +242,41 @@ encerramento; "teste D4" passa a aparecer como "Sem compras" nos meses sem fatur
 | E4-1 | `_validar_data_da_compra` usava `date.today()` do módulo; o resto de `supercontas` usa `db.date.today()`. | Uniformizado em `db.date.today()`. | Mesmo relógio em todo o módulo (em produção, idêntico). Um teste antigo que misturava os dois relógios foi ajustado (`test_f1_etapa1b`). |
 | E4-2 | As compras à vista ficam com qual status? | `pago`, com a data da compra. | Coerência: "compras já pagas". Não entram em totais (a F1 só soma a fatura). |
 | E4-3 | Vencimento técnico. | Dia 31 (último dia do mês), nunca exibido. | Como no diagnóstico de 25/11; a linha de Início fica no fim do mês. |
+
+## 8. E5 — interfaces e novo fluxo de criação (26/11/2026)
+
+`backend/main.py` (+ 3 papéis de cor em `backend/cores.py`). Referências: `supercontaavistaecredito.png`,
+`prototipo_detalhes_avista.png`, `prototipo_adicionaravista.png` (as regras prevaleceram sobre as imagens).
+
+- **Nova conta → "Superconta" → Nova superconta** (mesma tela, outro estado): título "Nova superconta", Voltar
+  (de volta à Nova conta), "Modalidade da superconta" com os cartões **À vista** (já escolhida) | **Em
+  crédito**. À vista: faixa explicativa, Nome, Competência inicial (Mês e Ano; padrão: o mês aberto em Início;
+  empilhados abaixo de 420 px), Descrição; Cancelar, Salvar e adicionar compra, Salvar superconta. Em crédito:
+  o formulário validado da F1, sem mudança. Aberta pelo "+" de uma categoria, a Nova conta só oferece Conta
+  comum (ressalva 2 da E2).
+- **Detalhes à vista:** avatar e nome com o selo "À vista", "Superconta • Despesas já pagas"; navegação por mês
+  ("Novembro de 2026"), limitada ao período (E3); "Pago" (ou "Sem compras"); Total das compras, Quantidade de
+  compras, Categoria ("Compras à vista"), Descrição; Compras relacionadas com Nome, Data, Forma de pagamento
+  (chip), Categoria (chip; herdada com dica), Valor e Ações (editar, excluir) — tabela a partir de 960 px,
+  compacta abaixo; Adicionar compra (num mês que ainda não começou, uma orientação no lugar, D06); Editar e
+  Excluir. Sem vencimento, pagamentos, "não detalhado" ou "Detalhar compra".
+- **Adicionar/Editar compra à vista:** faixa com a superconta, o mês, as compras do mês e o total; Nome (0/30),
+  Valor, Categoria (opcional, sem as padrão; o "i" explica a herança), Data da compra (calendário só do dia 1
+  do mês até o menor entre o fim do mês e hoje; abre em hoje ou no último dia possível), Forma de pagamento
+  (Débito, Pix, Dinheiro; Débito escolhido), Descrição (0/250); Cancelar e Salvar.
+- **Editar superconta à vista:** só nome e descrição, com uma nota.
+- **Excluir compra à vista:** confirmação com nome, valor e data; "definitiva… não há estorno" (D07).
+- **Início:** a linha à vista mostra "Pago", "Compras à vista · Superconta à vista", só o lápis (o espaço do
+  botão de pagamento fica reservado, para os valores ficarem alinhados); as linhas "Sem compras" também
+  reservam o espaço dos botões, sem o traço divisor.
+- **Exclusão da agrupadora à vista:** o diálogo fala em compras e meses (não em faturas).
+
+### Decisões complementares da E5 (autônomas; para sua validação)
+
+| # | Questão | Adotada | Motivo |
+|---|---|---|---|
+| E5-1 | Nova superconta como tela separada ou estado da Nova conta. | Estado da mesma tela (título, Voltar e cartões trocados). | O formulário de crédito validado fica exatamente o mesmo código; o comportamento visível é o do fluxo aprovado. |
+| E5-2 | Forma de pagamento: chips ou lista. | Lista (Dropdown), como na referência de Adicionar compra; chips coloridos só na lista de compras. | Fidelidade à referência; mesmo componente dos outros seletores. |
+| E5-3 | Cores dos chips de forma de pagamento. | Débito verde `#43A047`, Pix roxo `#7E57C2`, Dinheiro amarelo `#FBC02D` (cores da paleta), novos papéis `forma_*` em `cores.py`. | Regra do projeto: nenhuma cor fixa em `main.py`. Revisáveis na conferência visual. |
+| E5-4 | Adicionar compra num mês futuro. | Botão substituído por "Compras à vista são registradas a partir do dia da compra." | D06: não há data válida num mês que não começou. |
+| E5-5 | Data inicial do formulário. | Hoje (no mês atual) ou o último dia do mês (mês passado). | Menos toques no caso comum. |

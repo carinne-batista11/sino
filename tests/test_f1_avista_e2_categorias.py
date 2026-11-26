@@ -499,6 +499,7 @@ class TestSeletoresEFormularios(TesteF1Interface):
         pagina = self.abrir()
         self.clicar(pagina, next(c for c in self.todos(pagina) if getattr(c, "data", None) == "nova_conta"))
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
+        self.clicar(pagina, self.por_data(pagina, "modalidade_credito"))  # F1 À Vista, E5: na Nova superconta, À vista vem escolhida
         rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
         self.assertNotIn("Categoria", rotulos)
         self.assertIsNone(self.por_data(pagina, "categoria_superconta"))

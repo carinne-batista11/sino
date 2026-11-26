@@ -210,6 +210,7 @@ class TestM01Calendario(TesteDeLegibilidade):
         pagina = self.abrir(2)                                                   # novembro/2026
         self.nova_conta(pagina)
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
+        self.clicar(pagina, self.por_data(pagina, "modalidade_credito"))  # F1 À Vista, E5: na Nova superconta, À vista vem escolhida
         campo = self.campo(pagina, "Vencimento da fatura")
         seletor = self.abrir_calendario(pagina, "escolher_data_superconta")
         self.assertEqual(self.valor_de(seletor), date(2026, 11, 15))

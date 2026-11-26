@@ -142,9 +142,11 @@ class TestCalendariosNaInterface(TesteComBancoTemporario):
         self.escolher(seletor, datetime(2026, 10, 20))
         self.assertEqual(self.campo("Data de vencimento").value, "20/10/2026")
         self.clicar(next(c for c in self.controles() if getattr(c, "data", None) == "modo_superconta"))
+        # F1 À Vista (E5): na Nova superconta, À vista vem escolhida; o vencimento é da Em crédito.
+        self.clicar(next(c for c in self.controles() if getattr(c, "data", None) == "modalidade_credito"))
         self.escolher(seletor_superconta, datetime(2026, 11, 5))
         self.assertEqual(self.campo("Vencimento da fatura").value, "05/11/2026")
-        self.clicar(next(c for c in self.controles() if getattr(c, "data", None) == "modo_comum"))
+        self.clicar(next(c for c in self.controles() if getattr(c, "data", None) == "voltar_nova_superconta"))
         self.assertEqual(self.campo("Data de vencimento").value, "20/10/2026")   # a da conta comum não muda
 
     def test_editar_conta_grava_iso(self):  # CT135; armazenamento inalterado

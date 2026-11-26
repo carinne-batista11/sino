@@ -6556,16 +6556,23 @@ def main(page: ft.Page):
             # E3 (D02): mês sem fatura -> linha montada na hora (`virtual`): R$ 0,00, "Sem compras", sem
             # vencimento e sem os botões de pagamento e de edição; o toque abre os Detalhes do mês.
             virtual = bool(conta.get("virtual"))
+            # Botões ausentes deixam o espaço reservado: a coluna de valores fica alinhada com as outras linhas.
+            espaco_pagamento = espaco_editar = False
             if virtual:
+                espaco_pagamento, espaco_editar = acao_rapida_pagamento, acao_editar
                 acao_rapida_pagamento = acao_editar = False
                 categoria_sc = f1_categorias().get(conta["categoria_id"])
                 f1 = {"superconta_id": conta["superconta_id"], "competencia": conta["competencia"],
+                      "modalidade": conta.get("modalidade"),
                       "categoria": categoria_sc["nome"] if categoria_sc else None,
                       "categoria_completa": categoria_sc, "compras_com_valor_pendente": 0}
             else:
                 f1 = f1_dados_da_linha(conta) if conta.get("superconta") else None
             if f1 is not None:
                 nome_categoria, categoria = f1["categoria"], f1["categoria_completa"]
+            avista = f1 is not None and f1.get("modalidade") == "avista"
+            if avista and acao_rapida_pagamento:  # E5: compras já pagas -- sem pagamento (nem desfazer)
+                espaco_pagamento, acao_rapida_pagamento = True, False
 
             if conta["status"] == "sem_compras":
                 cor, rotulo_status = cores.texto_secundario, "Sem compras"
@@ -6584,8 +6591,8 @@ def main(page: ft.Page):
 
             partes_subtitulo = [p for p in (nome_categoria, frase) if p]
             if f1 is not None:
-                partes_subtitulo.insert(1 if nome_categoria else 0, "Superconta")
-                if conta.get("estimativa"):
+                partes_subtitulo.insert(1 if nome_categoria else 0, "Superconta à vista" if avista else "Superconta")
+                if conta.get("estimativa") and not avista:
                     partes_subtitulo.append("Estimativa")
                 if conta.get("conciliacao_pendente"):
                     partes_subtitulo.append("Compras acima do total")
@@ -6606,7 +6613,8 @@ def main(page: ft.Page):
             # v7.0 5.52 (M11): nome sempre inteiro (sem reticências nem limite
             # de linhas), quebrando entre palavras; uma palavra que não caiba
             # quebra entre caracteres percebidos (quebra de linha do Flutter).
-            quantidade_de_acoes = int(acao_editar) + int(acao_rapida_pagamento)
+            quantidade_de_acoes = (int(acao_editar) + int(acao_rapida_pagamento) + int(espaco_editar)
+                                   + int(espaco_pagamento))
             # M03 (25/11/2026): a coluna de valor tem a largura do próprio valor ("Valor pendente" e
             # valores acima de 99.999,99 numa linha só), e a decisão de empilhar e de mostrar o ícone
             # considera essa largura -- o nome continua com o mínimo de sempre.
@@ -6653,8 +6661,10 @@ def main(page: ft.Page):
             if not empilhada:
                 controles_linha[1].width = largura_valor  # M03: antes, sempre _LARGURA_VALOR_STATUS
             if com_icone and quantidade_de_acoes:
-                # 6.13 (E2): divisor fino entre o valor e os botões (protótipo aprovado).
-                controles_linha.append(ft.Container(width=1, height=34, bgcolor=cores.divisor))
+                # 6.13 (E2): divisor fino entre o valor e os botões (protótipo aprovado). E5: sem nenhum botão
+                # (linha "Sem compras"), só o espaço do divisor, sem o traço.
+                tem_botao = acao_editar or acao_rapida_pagamento
+                controles_linha.append(ft.Container(width=1, height=34, bgcolor=cores.divisor if tem_botao else None))
 
             # RNF14 (Sino 6.9.1, grupo A): nome acessível dos dois botões com o
             # nome e o vencimento da ocorrência exibida (e a posição, se houver
@@ -6683,6 +6693,10 @@ def main(page: ft.Page):
                     )
                 )
 
+            if espaco_editar:
+                controles_linha.append(ft.Container(width=40, height=40, data="espaco_de_botao"))
+            if espaco_pagamento:
+                controles_linha.append(ft.Container(width=40, height=40, data="espaco_de_botao"))
             if acao_rapida_pagamento:
                 # Ação rápida em "Suas contas": reutiliza database.marcar_conta_como_paga
                 # (mesma função e mesma validação já usada no detalhe -- RF06/5.10), sem
@@ -9451,7 +9465,7 @@ def main(page: ft.Page):
         superconta_id, competencia = supercontas.fatura_da_conta(conta["id"])
         sc = supercontas.obter_superconta(superconta_id)
         categoria = f1_categorias().get(sc["categoria_id"])
-        return {"superconta_id": superconta_id, "competencia": competencia,
+        return {"superconta_id": superconta_id, "competencia": competencia, "modalidade": sc["modalidade"],
                 "categoria": categoria["nome"] if categoria else None,
                 "categoria_completa": categoria,  # 6.13: ícone da categoria na linha de Início
                 # D2: quantas compras da fatura estão com "Valor pendente" (só o número, nunca a lista)
@@ -10000,6 +10014,439 @@ def main(page: ft.Page):
     # --------------------------------------------------------------
     f1_estado = {"compras_recolhidas": False}
 
+    # ==================================================================================================
+    #  F1 À Vista, E5 (26/11/2026): telas da Superconta À Vista (referências prototipo_detalhes_avista.png e
+    #  prototipo_adicionaravista.png; as regras prevalecem sobre as imagens). Peças reaproveitadas da F1:
+    #  f1_exibir_detalhes, f1_faixa_de_valores, f1_mostrar_formulario, f1_rodape, os botões e os campos.
+    # ==================================================================================================
+    F1_FORMAS_VISUAL = {  # forma de pagamento: (rótulo, ícone, papel da cor do chip no módulo de cores)
+        "debito": ("Débito", ft.Icons.CREDIT_CARD, "forma_debito"),
+        "pix": ("Pix", ft.Icons.PIX, "forma_pix"),
+        "dinheiro": ("Dinheiro", ft.Icons.LOCAL_ATM, "forma_dinheiro"),
+    }
+
+    def f1_chip_forma(forma):
+        rotulo, icone, papel = F1_FORMAS_VISUAL.get(forma, ("—", ft.Icons.HELP_OUTLINE, "texto_secundario"))
+        cor = getattr(cores, papel)
+        return ft.Container(
+            bgcolor=ft.Colors.with_opacity(0.18, cor), border_radius=10, padding=ft.Padding(8, 3, 10, 3),
+            data="f1_chip_forma", content=ft.Row(tight=True, spacing=4, controls=[
+                ft.Icon(icone, size=16, color=cores.texto_principal),
+                ft.Text(rotulo, size=12, weight=ft.FontWeight.BOLD, color=cores.texto_principal)]))
+
+    def f1_chip_avista():
+        return ft.Container(
+            bgcolor=ft.Colors.with_opacity(0.16, cores.acao_primaria), border_radius=10,
+            padding=ft.Padding(10, 3, 10, 3), data="f1_chip_avista",
+            content=ft.Text("À vista", size=13, weight=ft.FontWeight.BOLD, color=cores.acao_primaria))
+
+    def f1_mes_aceita_compra(competencia):
+        """D06: só há data válida para uma compra à vista num mês que já começou (nunca futura)."""
+        return competencia <= date.today().isoformat()[:7]
+
+    def f1_mostrar_detalhes_avista(sc, f, competencia, mes_inicio, periodo, largo):
+        """Detalhes da Superconta À Vista numa competência: Pago (ou Sem compras), total e quantidade de
+        compras, categoria e descrição, e a lista de compras (data, forma de pagamento, categoria, valor) com
+        editar/excluir; Adicionar compra; Editar (nome e descrição) e Excluir a agrupadora."""
+        superconta_id = sc["id"]
+        categorias = f1_categorias()
+        categoria = identificacao_categoria(categorias.get(sc["categoria_id"]))
+        mes = f1_nome_competencia(competencia)
+        compras = [l for l in f["lancamentos"] if not l["nao_detalhado"]]
+        excluida = supercontas.situacao_da_competencia(superconta_id, competencia) == "excluida"
+
+        def redesenhar():
+            mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
+
+        def ir(delta):
+            mostrar_detalhes_superconta(superconta_id, supercontas.somar_meses(competencia, delta), mes_inicio)
+
+        def adicionar():
+            f1_formulario_compra_avista(superconta_id, competencia, mes_inicio)
+
+        cabecalho = ft.Row(controls=[ft.TextButton(
+            content="Voltar", icon=ft.Icons.ARROW_BACK, on_click=lambda e: mostrar_tela_principal(mes_inicio),
+            style=ft.ButtonStyle(color=cores.acao_primaria))])
+        identificacao = ft.Row(spacing=16, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+            ft.Container(data="f1_avatar_superconta", content=avatar_categoria(categorias.get(sc["categoria_id"]), 64)),
+            ft.Column(expand=True, spacing=4, controls=[
+                ft.Row(wrap=True, spacing=10, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                       controls=[ft.Text(sc["nome"], size=22, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
+                                 f1_chip_avista()]),
+                ft.Text(resumo_sem_quebra("Superconta", "Despesas já pagas", separador="  •  "), size=14,
+                        color=cores.texto_secundario)])])
+        sem_anterior = competencia <= periodo["inicial"]
+        sem_proxima = periodo["ultima"] is not None and competencia >= periodo["ultima"]
+        navegacao = ft.Row(alignment=ft.MainAxisAlignment.CENTER, data="f1_navegacao_faturas", controls=[
+            ft.IconButton(icon=icone_com_nome(ft.Icons.CHEVRON_LEFT, "Mês anterior", cores.texto_secundario, 22),
+                          icon_size=22, icon_color=cores.texto_secundario, data="f1_fatura_anterior",
+                          disabled=sem_anterior, opacity=OPACIDADE_DESATIVADO if sem_anterior else 1.0,
+                          tooltip="Primeira competência desta superconta" if sem_anterior else None,
+                          on_click=lambda e: ir(-1)),
+            ft.Text(mes, size=15, weight=ft.FontWeight.BOLD, color=cores.texto_principal, data="f1_competencia"),
+            ft.IconButton(icon=icone_com_nome(ft.Icons.CHEVRON_RIGHT, "Próximo mês", cores.texto_secundario, 22),
+                          icon_size=22, icon_color=cores.texto_secundario, data="f1_proxima_fatura",
+                          disabled=sem_proxima, opacity=OPACIDADE_DESATIVADO if sem_proxima else 1.0,
+                          tooltip="Superconta encerrada depois desta competência" if sem_proxima else None,
+                          on_click=lambda e: ir(1)),
+        ])
+        if compras:
+            chip = ft.Container(
+                bgcolor=ft.Colors.with_opacity(0.12, cores.status_pago), border_radius=10,
+                padding=ft.Padding(12, 8, 14, 8), data="f1_status_avista",
+                content=ft.Row(tight=True, spacing=6, controls=[
+                    ft.Icon(ft.Icons.CHECK, size=18, color=cores.texto_pilula_pago),
+                    ft.Text("Pago", size=14, weight=ft.FontWeight.BOLD, color=cores.texto_pilula_pago)]))
+        else:
+            chip = ft.Container(
+                bgcolor=ft.Colors.with_opacity(0.12, cores.texto_secundario), border_radius=10,
+                padding=ft.Padding(14, 10, 14, 10), data="f1_status_sem_compras",
+                content=ft.Text("Sem compras", size=14, weight=ft.FontWeight.BOLD, color=cores.texto_principal))
+
+        def cartao(icone, rotulo, valor, data=None, largura_total=False, cor_valor=None):
+            texto_rotulo = ft.Text(rotulo, size=14, color=cores.texto_secundario)
+            texto_valor = ft.Text(valor, size=17, weight=ft.FontWeight.BOLD, color=cor_valor or cores.texto_principal,
+                                  data=f"{data}_valor" if data else None)
+            textos = (ft.Row(expand=True, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                ft.Container(width=LARGURA_ROTULO_DETALHES, content=texto_rotulo),
+                ft.Column(expand=True, spacing=2, controls=[texto_valor])]) if largo
+                else ft.Column(expand=True, spacing=2, controls=[texto_rotulo, texto_valor]))
+            return ft.Container(
+                col={"xs": 12} if largura_total else {"xs": 12, "lg": 6}, data=data, bgcolor=cores.fundo_card,
+                border=ft.Border.all(1, cores.borda_suave), border_radius=12, padding=14,
+                content=ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                               controls=[f1_circulo(icone), textos]))
+
+        quantidade = len(compras)
+        grade = ft.ResponsiveRow(spacing=12, run_spacing=12, data="f1_grade_avista", controls=[
+            cartao(ft.Icons.SHOPPING_CART_OUTLINED, "Total das compras", formatar_moeda(f["total"]),
+                   data="f1_cartao_total"),
+            cartao(ft.Icons.FORMAT_LIST_BULLETED, "Quantidade de compras", str(quantidade),
+                   data="f1_cartao_quantidade"),
+            cartao(ft.Icons.FOLDER_OUTLINED, "Categoria", categoria["nome"], data="f1_cartao_categoria",
+                   largura_total=True),
+            cartao(ft.Icons.NOTES, "Descrição", sc["descricao"] or TEXTO_SEM_DESCRICAO, largura_total=True,
+                   cor_valor=None if sc["descricao"] else cores.texto_secundario),
+        ])
+        avisos = []
+        if excluida:
+            avisos.append(f1_aviso(
+                f"{mes} foi excluído desta superconta: ela não aparece em Início neste mês. Uma compra registrada "
+                "aqui volta a mostrá-la.", data="f1_aviso_mes_excluido"))
+
+        def chip_categoria(lancamento):
+            cat = categorias.get(lancamento["categoria_efetiva_id"])
+            cor = (cat or {}).get("cor") or cores.sem_categoria
+            texto = f"{(cat or {}).get('icone') or ''} {cat['nome'] if cat else 'Sem categoria'}".strip()
+            return ft.Container(
+                bgcolor=ft.Colors.with_opacity(0.18, cor), border_radius=10, padding=ft.Padding(10, 3, 10, 3),
+                tooltip="Categoria herdada da superconta" if lancamento["categoria_herdada"] else None,
+                data="f1_chip_categoria_avista",
+                content=ft.Text(texto, size=12, weight=ft.FontWeight.BOLD, color=cores.texto_principal))
+
+        def acoes(l):
+            return ft.Row(tight=True, spacing=0, data=f"f1_acoes_compra_{l['id']}", controls=[
+                ft.IconButton(icon=icone_com_nome(ft.Icons.EDIT_OUTLINED, f"Editar compra {l['nome']}",
+                                                  cores.texto_secundario, 20),
+                              icon_size=20, icon_color=cores.texto_secundario, tooltip="Editar compra",
+                              data=f"f1_editar_compra_{l['id']}",
+                              on_click=lambda e, i=l["id"]: f1_formulario_compra_avista(
+                                  superconta_id, competencia, mes_inicio, conta_id=i)),
+                ft.IconButton(icon=icone_com_nome(ft.Icons.DELETE_OUTLINE, f"Excluir compra {l['nome']}",
+                                                  cores.texto_secundario, 20),
+                              icon_size=20, icon_color=cores.texto_secundario, tooltip="Excluir compra",
+                              data=f"f1_excluir_compra_{l['id']}",
+                              on_click=lambda e, c=l: f1_excluir_compra_avista(c, redesenhar)),
+            ])
+
+        tabela = f1_cabecalho_em_uma_linha(page.width)  # tabela a partir de 960 px, como a lista do crédito
+
+        def rotulo(texto, peso, alinhamento=ft.TextAlign.LEFT):
+            return ft.Container(expand=peso, content=ft.Text(texto, size=12, weight=ft.FontWeight.BOLD,
+                                                             color=cores.texto_secundario, text_align=alinhamento))
+
+        linhas = []
+        for l in compras:
+            nome = ft.Text(l["nome"], size=14, weight=ft.FontWeight.BOLD, color=cores.texto_principal)
+            data_txt = ft.Text(f1_data_br(l["data_compra"]) if l["data_compra"] else "—", size=13,
+                               color=cores.texto_principal, data="f1_data_compra_avista")
+            valor = ft.Text(formatar_moeda(l["valor"]), size=14, weight=ft.FontWeight.BOLD,
+                            color=cores.texto_principal, text_align=ft.TextAlign.RIGHT, data="f1_valor_compra_avista")
+            if tabela:
+                conteudo = ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                    ft.Container(expand=3, content=ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                                          controls=[avatar_categoria(categorias.get(l["categoria_efetiva_id"]), 36),
+                                                                    ft.Container(expand=True, content=nome)])),
+                    ft.Container(expand=2, content=data_txt),
+                    ft.Container(expand=2, content=ft.Row(controls=[f1_chip_forma(l["forma_pagamento"])])),
+                    ft.Container(expand=2, content=ft.Row(controls=[chip_categoria(l)])),
+                    ft.Container(expand=2, alignment=ft.Alignment.CENTER_RIGHT, content=valor),
+                    ft.Container(expand=1, alignment=ft.Alignment.CENTER, content=acoes(l))])
+            else:
+                conteudo = ft.Column(spacing=6, controls=[
+                    ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                        avatar_categoria(categorias.get(l["categoria_efetiva_id"]), 36),
+                        ft.Container(expand=True, content=nome), valor]),
+                    # Os chips quebram linha dentro da própria área; os botões ficam à direita, fora dela
+                    # (um `expand` dentro de uma linha com `wrap` não tem tamanho definido no Flutter).
+                    ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                        ft.Container(expand=True, content=ft.Row(
+                            wrap=True, spacing=8, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[data_txt, f1_chip_forma(l["forma_pagamento"]), chip_categoria(l)])),
+                        acoes(l)])])
+            linhas.append(ft.Container(data=f"f1_compra_{l['id']}", padding=ft.Padding(4, 8, 4, 8),
+                                       border=ft.Border(top=ft.BorderSide(1, cores.divisor)), content=conteudo))
+        if not compras:
+            linhas.append(ft.Container(padding=ft.Padding(4, 10, 4, 4), content=ft.Text(
+                f"Nenhuma compra em {mes.lower()}.", size=13, color=cores.texto_secundario, data="f1_sem_fatura")))
+        if f1_mes_aceita_compra(competencia):
+            botao_adicionar = ft.OutlinedButton(content="Adicionar compra", icon=ft.Icons.ADD,
+                                                data="f1_adicionar_compra", on_click=lambda e: adicionar(),
+                                                style=ft.ButtonStyle(color=cores.acao_primaria,
+                                                                     side=ft.BorderSide(1, cores.acao_primaria)))
+        else:  # D06: um mês que ainda não começou não tem data de compra válida
+            botao_adicionar = ft.Text("Compras à vista são registradas a partir do dia da compra.", size=12,
+                                      color=cores.texto_secundario, data="f1_avista_mes_futuro")
+        titulo_compras = ft.Column(spacing=0, tight=True, controls=[
+            ft.Text("Compras relacionadas", size=17, weight=ft.FontWeight.BOLD, color=cores.texto_principal,
+                    data="f1_titulo_compras"),
+            ft.Text(f"{quantidade} {'compra' if quantidade == 1 else 'compras'}", size=13,
+                    color=cores.texto_secundario, data="f1_quantidade_compras")])
+        # Janela larga: título à esquerda e o botão na outra ponta (referência); estreita: o botão embaixo.
+        cabecalho_compras = (ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[titulo_compras, botao_adicionar])
+                             if tabela else ft.Column(spacing=8, controls=[titulo_compras, botao_adicionar]))
+        cabecalho_colunas = ft.Container(padding=ft.Padding(4, 8, 4, 6), data="f1_cabecalho_colunas_avista",
+                                         content=ft.Row(spacing=8, controls=[
+            rotulo("Nome da compra", 3), rotulo("Data", 2), rotulo("Forma de pagamento", 2), rotulo("Categoria", 2),
+            rotulo("Valor", 2, ft.TextAlign.RIGHT), rotulo("Ações", 1, ft.TextAlign.CENTER)]))
+        cartao_compras = ft.Container(
+            data="f1_compras_relacionadas", bgcolor=cores.fundo_card, border=ft.Border.all(1, cores.borda_suave),
+            border_radius=12, padding=ft.Padding(14, 10, 14, 10),
+            content=ft.Column(spacing=0, controls=[
+                ft.Container(padding=ft.Padding(0, 0, 0, 8), content=cabecalho_compras),
+                *([cabecalho_colunas] if tabela and compras else []), *linhas]))
+        botoes = ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=16, controls=[
+            ft.Button(content="Editar", icon=ft.Icons.EDIT_OUTLINED, width=140, bgcolor=cores.acao_primaria,
+                      color=cores.texto_sobre_acao, data="f1_editar_superconta",
+                      on_click=lambda e: f1_editar_superconta_avista(superconta_id, competencia, mes_inicio)),
+            ft.Button(content="Excluir", icon=ft.Icons.DELETE_OUTLINE, width=140, bgcolor=cores.acao_destrutiva,
+                      color=cores.texto_sobre_acao, data="f1_excluir_superconta",
+                      on_click=lambda e: f1_excluir_superconta(superconta_id, competencia, sc["nome"], mes_inicio)),
+        ])
+        f1_exibir_detalhes(superconta_id, competencia, mes_inicio, [
+            cabecalho, identificacao, navegacao, ft.Row(controls=[chip]), *avisos, grade, cartao_compras,
+            ft.Divider(color=cores.divisor), botoes], largo)
+
+    def f1_formulario_compra_avista(superconta_id, competencia, mes_inicio=None, conta_id=None):
+        """Adicionar compra / Editar compra da Superconta À Vista (referência prototipo_adicionaravista.png):
+        Nome, Valor, Categoria (opcional; sem ela, herda "Compras à vista"), Data da compra (dentro do mês e
+        até hoje, D06), Forma de pagamento (Débito, Pix ou Dinheiro; Débito já escolhido, D05) e Descrição."""
+        page.overlay.clear()
+        page.padding = 0
+        mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
+        sc = supercontas.obter_superconta(superconta_id)
+        f = supercontas.obter_fatura(superconta_id, competencia)
+        lancamento = supercontas.obter_lancamento(conta_id) if conta_id is not None else None
+        editando = lancamento is not None
+
+        def voltar():
+            mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
+
+        ano, mes = map(int, competencia.split("-"))
+        primeiro = date(ano, mes, 1)
+        ultimo = min(date(ano, mes, monthrange(ano, mes)[1]), date.today())
+        inicial = (date.fromisoformat(lancamento["data_compra"]) if editando and lancamento["data_compra"]
+                   else ultimo)
+        data_escolhida = {"valor": inicial}
+
+        campo_nome = ft.TextField(label="Nome da compra", hint_text="Ex.: Supermercado",
+                                  value=lancamento["nome"] if editando else "", color=cores.texto_principal,
+                                  data="f1_nome_compra_avista", **estilo_campo_criacao(ft.Icons.DESCRIPTION_OUTLINED))
+        campo_valor = ft.TextField(label="Valor da compra", hint_text="0,00", keyboard_type=ft.KeyboardType.NUMBER,
+                                   value=f"{lancamento['valor']:.2f}".replace(".", ",") if editando else "",
+                                   color=cores.texto_principal, prefix=ft.Text("R$ ", size=15, color=cores.texto_secundario),
+                                   data="f1_valor_compra_avista", **estilo_campo_criacao(ft.Icons.PAYMENTS_OUTLINED))
+        f1_campo_monetario(campo_valor)
+        campo_descricao = ft.TextField(label="Descrição (opcional)", hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres",
+                                       value=(lancamento["descricao"] or "") if editando else "", multiline=True,
+                                       min_lines=2, max_lines=8, color=cores.texto_principal,
+                                       data="f1_descricao_compra_avista", **estilo_campo_criacao(ft.Icons.NOTES))
+        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_compra_avista")
+        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO,
+                               "f1_contador_descricao_compra_avista")
+        categoria_original = lancamento["categoria_id"] if editando else None
+        campo_categoria = ft.Dropdown(
+            label="Categoria", value=str(categoria_original) if categoria_original is not None else "",
+            options=[o for o in montar_opcoes_categoria(categoria_original) if o.key != SENTINELA_NOVA_CATEGORIA],
+            color=cores.texto_principal, expand=True, border_radius=RAIO_EDICAO, border_width=1,
+            focused_border_width=2, text_size=15,
+            leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
+            data="f1_categoria_compra_avista", **estilo_lista())
+        categoria_com_info = f1_categoria_com_informacao(sc, campo_categoria)
+        campo_forma = ft.Dropdown(
+            label="Forma de pagamento", value=lancamento["forma_pagamento"] if editando else
+            supercontas.FORMA_PAGAMENTO_INICIAL,
+            options=[ft.dropdown.Option(key=chave, text=rotulo)
+                     for chave, (rotulo, _, _) in F1_FORMAS_VISUAL.items()],
+            color=cores.texto_principal, expand=True, border_radius=RAIO_EDICAO, border_width=1,
+            focused_border_width=2, text_size=15,
+            leading_icon=ft.Icon(ft.Icons.CREDIT_CARD, size=20, color=cores.texto_secundario),
+            data="f1_forma_pagamento", **estilo_lista())
+
+        def ao_escolher_data(e):
+            if e.control.value:
+                data_escolhida["valor"] = e.control.value.date()
+                campo_data.value = data_escolhida["valor"].strftime("%d/%m/%Y")
+                page.update()
+
+        seletor = criar_seletor_data(first_date=primeiro, last_date=ultimo, on_change=ao_escolher_data)
+        page.overlay.append(seletor)
+
+        def abrir_calendario(e):
+            seletor.value = min(max(data_escolhida["valor"], primeiro), ultimo)
+            page.show_dialog(seletor)
+
+        campo_data = ft.TextField(
+            label="Data da compra", read_only=True, can_request_focus=False, color=cores.texto_principal,
+            value=data_escolhida["valor"].strftime("%d/%m/%Y"), on_click=abrir_calendario, data="f1_data_compra_avista",
+            suffix_icon=ft.IconButton(icon=icone_com_nome(ft.Icons.CALENDAR_MONTH, "Escolher data da compra",
+                                                          cores.acao_primaria),
+                                      icon_color=cores.acao_primaria, data="f1_escolher_data_compra_avista",
+                                      on_click=abrir_calendario),
+            **estilo_campo_criacao(ft.Icons.EVENT_OUTLINED))
+        quantidade = len([l for l in f["lancamentos"] if not l["nao_detalhado"]])
+        contexto = f1_faixa_de_valores([
+            (ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, "Superconta", sc["nome"]),
+            (ft.Icons.CALENDAR_MONTH, "Mês", f1_nome_competencia(competencia)),
+            (ft.Icons.SHOPPING_CART_OUTLINED, "Compras no mês", str(quantidade)),
+            (ft.Icons.PAYMENTS_OUTLINED, "Total das compras", formatar_moeda(f["total"])),
+        ], data="f1_contexto_compra_avista")
+        erro = ft.Text("", color=cores.texto_erro, size=12, data="f1_erro_compra_avista")
+
+        def salvar():
+            nome = (campo_nome.value or "").strip()
+            valor = parse_valor(campo_valor.value)
+            descricao = limites.normalizar_descricao(campo_descricao.value)
+            categoria_id = int(campo_categoria.value) if campo_categoria.value else None
+            erro.value = ("Digite um nome para a compra." if not nome else
+                          erro_de_limite("nome_conta", nome, limites.LIMITE_NOME_CONTA)
+                          or erro_de_limite("descricao", descricao, limites.LIMITE_DESCRICAO)
+                          or ("Informe um valor válido." if valor is None else "")
+                          or ("Escolha a forma de pagamento." if not campo_forma.value else ""))
+            if erro.value:
+                page.update()
+                return
+            data_iso = data_escolhida["valor"].isoformat()
+            try:
+                if editando:
+                    supercontas.editar_compra_avista(conta_id, nome, valor, data_iso, campo_forma.value,
+                                                     categoria_id=categoria_id, descricao=descricao)
+                else:
+                    supercontas.adicionar_compra_avista(superconta_id, competencia, nome, valor, data_iso,
+                                                        campo_forma.value, categoria_id=categoria_id,
+                                                        descricao=descricao)
+            except (supercontas.SupercontaError, limites.LimiteDeCaracteresError) as recusa:
+                erro.value = str(recusa)
+                page.update()
+                return
+            voltar()
+
+        meia = {"xs": 12, "sm": 6}
+        grade = ft.ResponsiveRow(data="f1_grade_compra_avista", spacing=12, run_spacing=12,
+                                 vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+            ft.Container(col=12, content=contexto),
+            ft.Container(col=12, content=campo_nome),
+            ft.Container(col=meia, content=campo_valor),
+            ft.Container(col=meia, content=categoria_com_info),
+            ft.Container(col=meia, content=campo_data),
+            ft.Container(col=meia, content=ft.Row(controls=[campo_forma])),
+            ft.Container(col=12, content=campo_descricao),
+        ])
+        rodape = f1_rodape(erro, [
+            f1_botao_cancelar(voltar, {"xs": 5, "sm": 4, "md": 3}),
+            f1_botao_principal("Salvar alterações" if editando else "Salvar compra", ft.Icons.SAVE_OUTLINED, salvar,
+                               {"xs": 7, "sm": 6, "md": 4}, data="f1_salvar_compra_avista"),
+        ], "f1_rodape_compra_avista")
+        f1_mostrar_formulario(f1_cabecalho_613("Editar compra" if editando else "Adicionar compra", voltar,
+                                               "f1_cabecalho_compra_avista"),
+                              [grade], rodape, "f1_compra_avista")
+
+    def f1_editar_superconta_avista(superconta_id, competencia, mes_inicio=None):
+        """Editar superconta à vista: só nome e descrição (sem total, vencimento ou categoria)."""
+        page.overlay.clear()
+        page.padding = 0
+        mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
+        sc = supercontas.obter_superconta(superconta_id)
+
+        def voltar():
+            mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
+
+        campo_nome = ft.TextField(label="Nome da superconta", value=sc["nome"], color=cores.texto_principal,
+                                  data="f1_nome_edicao_superconta", **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
+        campo_descricao = ft.TextField(label="Descrição (opcional)", value=sc["descricao"] or "",
+                                       hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres", multiline=True,
+                                       min_lines=2, max_lines=8, color=cores.texto_principal,
+                                       data="f1_descricao_edicao_superconta", **f1_estilo(ft.Icons.NOTES))
+        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_superconta")
+        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO,
+                               "f1_contador_descricao_superconta")
+        erro = ft.Text("", color=cores.texto_erro, size=12)
+
+        def salvar():
+            nome = (campo_nome.value or "").strip()
+            descricao = limites.normalizar_descricao(campo_descricao.value)
+            erro.value = ("Digite um nome para a superconta." if not nome else
+                          erro_de_limite("nome_conta", nome, limites.LIMITE_NOME_CONTA)
+                          or erro_de_limite("descricao", descricao, limites.LIMITE_DESCRICAO) or "")
+            if erro.value:
+                page.update()
+                return
+            try:
+                supercontas.editar_superconta(superconta_id, competencia, nome, descricao=descricao)
+            except (supercontas.SupercontaError, limites.LimiteDeCaracteresError) as recusa:
+                erro.value = str(recusa)
+                page.update()
+                return
+            voltar()
+
+        nota = f1_aviso("Na superconta à vista, o total do mês é sempre a soma das compras, já pagas; a categoria é "
+                        "Compras à vista.", data="f1_nota_editar_avista")
+        rodape = f1_rodape(erro, [
+            f1_botao_cancelar(voltar, {"xs": 5, "sm": 4, "md": 3}),
+            f1_botao_principal("Salvar alterações", ft.Icons.SAVE_OUTLINED, salvar, {"xs": 7, "sm": 6, "md": 4},
+                               data="f1_salvar_superconta"),
+        ], "f1_rodape_editar_superconta")
+        f1_mostrar_formulario(f1_cabecalho("Editar superconta", voltar), [
+            ft.Column(spacing=12, controls=[campo_nome, campo_descricao, nota])], rodape, "f1_editar_superconta")
+
+    def f1_excluir_compra_avista(lancamento, ao_concluir):
+        """D07: exclusão definitiva da compra à vista; o total do mês é recalculado, sem estorno."""
+        identificacao = (f"{lancamento['nome']}: {formatar_moeda(lancamento['valor'])}"
+                         f"{', ' + f1_data_br(lancamento['data_compra']) if lancamento.get('data_compra') else ''}.")
+
+        def excluir(e):
+            page.pop_dialog()
+            try:
+                supercontas.excluir_lancamento(lancamento["id"], "somente")
+            except supercontas.SupercontaError as recusa:
+                mostrar_aviso_pagamentos(f"Não foi possível excluir: {recusa}", titulo="Nada foi excluído")
+                return
+            ao_concluir()
+
+        page.show_dialog(ft.AlertDialog(
+            modal=True, bgcolor=cores.fundo_dialogo, data="f1_dialogo_excluir_compra_avista",
+            title=ft.Text("Excluir compra", color=cores.texto_principal),
+            content=ft.Column(tight=True, spacing=8, width=400, controls=[
+                ft.Text(identificacao, size=14, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
+                ft.Text("A exclusão é definitiva: a compra sai e o total do mês é recalculado. Não há estorno.",
+                        size=13, color=cores.texto_secundario)]),
+            actions=[
+                ft.TextButton(content="Cancelar", on_click=lambda e: page.pop_dialog(),
+                              style=ft.ButtonStyle(color=cores.acao_primaria)),
+                ft.Button(content="Excluir", bgcolor=cores.acao_destrutiva, color=cores.texto_sobre_acao,
+                          data="f1_confirmar_excluir_compra_avista", on_click=excluir)]))
+
     def f1_mostrar_mes_sem_compras(sc, f, competencia, mes_inicio, categorias, categoria, largo, topo,
                                    adicionar_compra):
         """E3 (D02/D08): competência do período sem fatura -- R$ 0,00, "Sem compras", sem vencimento e sem
@@ -10079,6 +10526,9 @@ def main(page: ft.Page):
         elif periodo["ultima"] and competencia > periodo["ultima"]:
             competencia = periodo["ultima"]
         f = supercontas.obter_fatura(superconta_id, competencia)
+        if sc["modalidade"] == "avista":  # E5: Detalhes da Superconta À Vista
+            f1_mostrar_detalhes_avista(sc, f, competencia, mes_inicio, periodo, rotulo_ao_lado_em_detalhes(page.width))
+            return
         categorias = f1_categorias()
         categoria = identificacao_categoria(categorias.get(sc["categoria_id"]))
         largo = rotulo_ao_lado_em_detalhes(page.width)
@@ -10684,7 +11134,11 @@ def main(page: ft.Page):
         em_diante = supercontas.consequencias_exclusao(superconta_id, competencia, "em_diante")
         mes = f1_nome_competencia(competencia).lower()
 
+        avista = supercontas.obter_superconta(superconta_id)["modalidade"] == "avista"
+
         def quantos(c):
+            if avista:  # E5: na À Vista, só compras (a "fatura" do mês é a soma delas)
+                return f"{c['lancamentos']} {'compra' if c['lancamentos'] == 1 else 'compras'}"
             return (f"{c['faturas']} {'fatura' if c['faturas'] == 1 else 'faturas'} e {c['lancamentos']} "
                     f"{'lançamento' if c['lancamentos'] == 1 else 'lançamentos'}")
 
@@ -10693,11 +11147,12 @@ def main(page: ft.Page):
         if em_diante["apaga_superconta"]:
             frase_em_diante = f"exclui a superconta inteira ({quantos(em_diante)})."
         else:
-            frase_em_diante = (f"encerra a superconta a partir de {mes}: {quantos(em_diante)} são excluídos e "
-                               "nada pode ser lançado depois.")
+            frase_em_diante = (f"encerra a superconta a partir de {mes}; exclui {quantos(em_diante)} e nada pode "
+                               "ser lançado depois.")
         textos = [
-            ft.Text(f"Escolha o que excluir de '{nome}'. As faturas anteriores a {mes} continuam como estão.",
-                    color=cores.texto_principal),
+            ft.Text(f"Escolha o que excluir de '{nome}'. "
+                    + (f"Os meses anteriores a {mes} continuam como estão." if avista else
+                       f"As faturas anteriores a {mes} continuam como estão."), color=cores.texto_principal),
             ft.Text(f"Somente este mês: {quantos(so_este)}; a superconta deixa de aparecer em Início em {mes}.",
                     size=13, color=cores.texto_secundario, data="f1_efeito_excluir_somente"),
             ft.Text(f"Este mês em diante: {frase_em_diante}", size=13, color=cores.texto_secundario,
@@ -10833,6 +11288,9 @@ def main(page: ft.Page):
         page.padding = 0
         mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
         sc = supercontas.obter_superconta(superconta_id)
+        if sc["modalidade"] == "avista":  # E5: só nome e descrição
+            f1_editar_superconta_avista(superconta_id, competencia, mes_inicio)
+            return
         f = supercontas.obter_fatura(superconta_id, competencia)
         if not f["existe"]:
             mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
@@ -11441,6 +11899,9 @@ def main(page: ft.Page):
         page.padding = 0
         mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
         sc = supercontas.obter_superconta(superconta_id)
+        if sc["modalidade"] == "avista":  # E5: formulário da compra à vista
+            f1_formulario_compra_avista(superconta_id, competencia, mes_inicio)
+            return
         meia = {"xs": 12, "sm": 6}  # lado a lado a partir de 576 px, como na conta comum da Nova conta
 
         def tela_aberta():
@@ -11793,6 +12254,9 @@ def main(page: ft.Page):
             return
         superconta_id, competencia = l["superconta_id"], l["competencia"]
         mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
+        if supercontas.obter_superconta(superconta_id)["modalidade"] == "avista":  # E5
+            f1_formulario_compra_avista(superconta_id, competencia, mes_inicio, conta_id=conta_id)
+            return
         sc = supercontas.obter_superconta(superconta_id)
         f = supercontas.obter_fatura(superconta_id, competencia)
         parcelada = l["tipo"] == "parcelada"
@@ -12411,8 +12875,11 @@ def main(page: ft.Page):
 
         cartoes_modo = ft.ResponsiveRow(data="modo_da_conta", spacing=12, run_spacing=12, controls=[
             cartao_modo("comum", "Conta comum", "Cadastre uma despesa individual.", ft.Icons.DESCRIPTION_OUTLINED),
-            cartao_modo("superconta", "Superconta", "Agrupe compras e acompanhe suas faturas em um só lugar.",
-                        ft.Icons.LAYERS_OUTLINED),
+            # F1 À Vista (E5; ressalva 2 da E2): aberta pelo "+" de uma categoria, a Nova conta é de conta comum
+            # -- uma superconta não usa a categoria escolhida (a dela é a padrão da modalidade).
+            *([] if categoria_pre_selecionada else [cartao_modo(
+                "superconta", "Superconta", "Agrupe compras e acompanhe suas faturas em um só lugar.",
+                ft.Icons.LAYERS_OUTLINED)]),
         ])
 
         def escolher_modo(valor):
@@ -12420,6 +12887,87 @@ def main(page: ft.Page):
             erro.value = ""
             aplicar()
             page.update()
+
+        # ------------------------------------------------------------------ Nova superconta (F1 À Vista, E5)
+        # Fluxo aprovado (25/11): "Superconta" abre Nova superconta, com À vista | Em crédito e Voltar (de
+        # volta à Nova conta). Em crédito: o formulário validado da F1, sem mudança. À vista (já escolhida, como
+        # na referência): nome, competência inicial (mês e ano; padrão: o mês de Início) e descrição.
+        modalidade_sc = {"valor": "avista"}
+        caixa_cabecalho = ft.Container()  # Nova conta | Nova superconta (aplicar)
+        caixa_topo = ft.Container()       # cartões Conta comum | Superconta, ou os de modalidade
+
+        def cartao_modalidade(valor, titulo, subtitulo, icone):
+            return ft.Button(
+                col={"xs": 12, "sm": 6}, data=f"modalidade_{valor}", on_click=lambda e: escolher_modalidade(valor),
+                color=cores.texto_principal,
+                content=ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                    ft.Container(width=48, height=48, border_radius=24, alignment=ft.Alignment.CENTER,
+                                 bgcolor=ft.Colors.with_opacity(0.12, cores.detalhes_icone),
+                                 content=ft.Icon(icone, size=24, color=cores.detalhes_icone)),
+                    ft.Column(expand=True, spacing=2, controls=[
+                        texto(titulo, 16, True), texto(subtitulo, 13, cor=cores.texto_secundario)]),
+                    ft.Icon(ft.Icons.RADIO_BUTTON_UNCHECKED, size=24, color=cores.texto_secundario),
+                ]),
+            )
+
+        cartoes_modalidade = ft.ResponsiveRow(data="modalidade_da_superconta", spacing=12, run_spacing=12, controls=[
+            cartao_modalidade("avista", "À vista", "Agrupa compras já pagas (Débito, Pix ou Dinheiro).",
+                              ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED),
+            cartao_modalidade("credito", "Em crédito", "Agrupa compras no cartão de crédito, com fatura, parcelas e "
+                              "recorrências.", ft.Icons.CREDIT_CARD),
+        ])
+        topo_superconta = ft.Column(spacing=10, controls=[
+            ft.Text("Modalidade da superconta", size=16, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
+            cartoes_modalidade])
+
+        def escolher_modalidade(valor):
+            modalidade_sc["valor"] = valor
+            erro.value = ""
+            aplicar()
+            page.update()
+
+        ano_inicial, mes_inicial = competencia or (hoje.year, hoje.month)
+        campo_mes_av = ft.Dropdown(
+            label="Mês", value=str(mes_inicial), color=cores.texto_principal, expand=7,  # 7:5: "Novembro" inteiro
+            options=[ft.dropdown.Option(key=str(i + 1), text=nome) for i, nome in enumerate(MESES_PT)],
+            border_radius=RAIO_EDICAO, border_width=1, focused_border_width=2, text_size=15,
+            data="mes_competencia_inicial", **estilo_lista())
+        campo_ano_av = ft.Dropdown(
+            label="Ano", value=str(ano_inicial), color=cores.texto_principal, expand=5,
+            options=[ft.dropdown.Option(key=str(a), text=str(a)) for a in range(ano_inicial - 5, ano_inicial + 6)],
+            border_radius=RAIO_EDICAO, border_width=1, focused_border_width=2, text_size=15,
+            data="ano_competencia_inicial", **estilo_lista())
+        competencia_inicial_av = ft.Column(spacing=6, data="competencia_inicial_avista", controls=[
+            texto("Competência inicial", 13, cor=cores.texto_secundario),
+            ft.Row(spacing=10, controls=[campo_mes_av, campo_ano_av])])
+        faixa_avista = faixa(ft.Icons.INFO_OUTLINE, "Superconta à vista",
+                             "Agrupe compras já pagas, como Débito, Pix ou Dinheiro. A categoria Compras à vista é "
+                             "atribuída automaticamente.")
+
+        def salvar_superconta_avista(adicionar_compra):
+            nome = campo_nome_sc.value.strip() if campo_nome_sc.value else ""
+            descricao = limites.normalizar_descricao(campo_descricao_sc.value)
+            erro.value = (
+                "Digite um nome para a superconta." if not nome else
+                erro_de_limite("nome_conta", nome, limites.LIMITE_NOME_CONTA)
+                or erro_de_limite("descricao", descricao, limites.LIMITE_DESCRICAO) or "")
+            if erro.value:
+                page.update()
+                return
+            competencia_av = f"{int(campo_ano_av.value):04d}-{int(campo_mes_av.value):02d}"
+            try:
+                superconta_id = supercontas.criar_superconta_avista(usuario_atual["id"], nome, competencia_av,
+                                                                    descricao=descricao)
+            except (supercontas.SupercontaError, limites.LimiteDeCaracteresError) as recusa:
+                erro.value = str(recusa)
+                page.update()
+                return
+            tela["ativa"] = False
+            mes_av = (int(campo_ano_av.value), int(campo_mes_av.value))
+            if adicionar_compra:
+                f1_formulario_compra_avista(superconta_id, competencia_av, mes_av)
+            else:
+                mostrar_detalhes_superconta(superconta_id, competencia_av, mes_av)
 
         # ------------------------------------------------------------------ rodapé
         erro = ft.Text(value="", color=cores.texto_erro, size=12)
@@ -12439,6 +12987,9 @@ def main(page: ft.Page):
         botao_cancelar_sc = novo_cancelar({"xs": 12, "sm": 4, "md": 3})
 
         def salvar_superconta(adicionar_compra):
+            if modalidade_sc["valor"] == "avista":  # E5
+                salvar_superconta_avista(adicionar_compra)
+                return
             nome = campo_nome_sc.value.strip() if campo_nome_sc.value else ""
             valor = parse_valor(campo_valor_sc.value)
             descricao = limites.normalizar_descricao(campo_descricao_sc.value)
@@ -12503,6 +13054,35 @@ def main(page: ft.Page):
                     ft.Icons.CHECK_CIRCLE if ativo else ft.Icons.RADIO_BUTTON_UNCHECKED, size=24,
                     color=cores.acao_primaria if ativo else cores.texto_secundario,
                     semantics_label="Selecionado" if ativo else "Não selecionado")
+            # E5: em Superconta, a tela é a Nova superconta (título, Voltar e os cartões de modalidade).
+            caixa_cabecalho.content = (
+                cabecalho_do_formulario("Nova superconta", lambda: escolher_modo("comum"),
+                                        "cabecalho_nova_superconta", "voltar_nova_superconta") if superconta
+                else cabecalho_nova_conta)
+            caixa_topo.content = topo_superconta if superconta else cartoes_modo
+            for cartao in cartoes_modalidade.controls:
+                ativo = cartao.data == f"modalidade_{modalidade_sc['valor']}"
+                cartao.style = ft.ButtonStyle(
+                    bgcolor=cores.grafico_total_fundo if ativo else cores.fundo_card,
+                    side=ft.BorderSide(2 if ativo else 1, cores.acao_primaria if ativo else cores.borda_suave),
+                    shape=ft.RoundedRectangleBorder(radius=14), padding=ft.Padding(14, 14, 14, 14), elevation=0)
+                cartao.content.controls[-1] = ft.Icon(
+                    ft.Icons.CHECK_CIRCLE if ativo else ft.Icons.RADIO_BUTTON_UNCHECKED, size=24,
+                    color=cores.acao_primaria if ativo else cores.texto_secundario,
+                    semantics_label="Selecionado" if ativo else "Não selecionado")
+            if superconta and modalidade_sc["valor"] == "avista":
+                # Janela estreita: Mês e Ano um sobre o outro (lado a lado, "Novembro" não cabe a 320 px).
+                if (page.width if isinstance(page.width, (int, float)) else 1000) < 420:
+                    competencia_inicial_av.controls[1] = ft.Column(spacing=10, controls=[
+                        ft.Row(controls=[campo_mes_av]), ft.Row(controls=[campo_ano_av])])
+                else:
+                    competencia_inicial_av.controls[1] = ft.Row(spacing=10, controls=[campo_mes_av, campo_ano_av])
+                grade.controls = [
+                    celula(faixa_avista), celula(campo_nome_sc, meia_sc), celula(competencia_inicial_av, meia_sc),
+                    celula(campo_descricao_sc),
+                ]
+                linha_botoes.controls = [botao_cancelar_sc, botao_salvar_e_adicionar, botao_salvar_sc]
+                return
             if superconta:
                 grade.controls = [
                     celula(faixa_superconta), celula(campo_nome_sc),
@@ -12668,7 +13248,7 @@ def main(page: ft.Page):
 
         # Em janela estreita, Voltar fica numa linha própria (sem quebrar a palavra) e o título centralizado
         # embaixo; a partir de sm, os dois na mesma linha, com o título no centro.
-        cabecalho = cabecalho_do_formulario("Nova conta", sair, "cabecalho_nova_conta", "voltar_nova_conta")
+        cabecalho_nova_conta = cabecalho_do_formulario("Nova conta", sair, "cabecalho_nova_conta", "voltar_nova_conta")
         rodape = ft.Container(
             data="rodape_nova_conta", bgcolor=cores.fundo_pagina,
             border=ft.Border(top=ft.BorderSide(1, cores.divisor)), padding=ft.Padding(20, 2, 20, 14),
@@ -12679,7 +13259,7 @@ def main(page: ft.Page):
         area = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, controls=[
             ft.Container(padding=ft.Padding(20, 16, 20, 20), content=ft.Column(
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH, spacing=14,
-                controls=[cabecalho, cartoes_modo, grade],
+                controls=[caixa_cabecalho, caixa_topo, grade],
             )),
         ])
         def forma_da_tela():

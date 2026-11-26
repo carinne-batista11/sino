@@ -110,6 +110,11 @@ PALETAS = {
         # "Sem categoria" (conta sem categoria): cinza reservado, sem emoji --
         # ERS 8.4/5.25; mesmo valor de db.COR_RESERVADA_SEM_CATEGORIA.
         "sem_categoria": "#888780",
+        # F1 À Vista (E5): chips da forma de pagamento (fundo translúcido, texto principal por cima); cores da
+        # paleta de categorias, as mesmas nos dois temas.
+        "forma_debito": "#43A047",
+        "forma_pix": "#7E57C2",
+        "forma_dinheiro": "#FBC02D",
         # Rótulo "Sem categoria" (texto): o cinza secundário legível; a cor
         # reservada acima continua nas fatias e círculos (não texto, 3:1).
         "texto_sem_categoria": "#6C6B66",
@@ -239,6 +244,11 @@ PALETAS = {
         # (5.36). Não é gravado no banco: a cor reservada continua sendo
         # db.COR_RESERVADA_SEM_CATEGORIA.
         "sem_categoria": "#9A9F99",
+        # F1 À Vista (E5): chips da forma de pagamento (fundo translúcido, texto principal por cima); cores da
+        # paleta de categorias, as mesmas nos dois temas.
+        "forma_debito": "#43A047",
+        "forma_pix": "#7E57C2",
+        "forma_dinheiro": "#FBC02D",
         "texto_sem_categoria": "#9A9F99",
         "texto_sobre_pagamento": "#0B1410",
 

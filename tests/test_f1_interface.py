@@ -298,6 +298,7 @@ class TestNovaContaSuperconta(TesteF1Interface):
 
     def preencher(self, pagina):
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
+        self.clicar(pagina, self.por_data(pagina, "modalidade_credito"))  # F1 À Vista, E5: na Nova superconta, À vista vem escolhida
         self.campo(pagina, "Nome da superconta").value = "Cartão Inter"
         self.campo(pagina, "Valor total da fatura").value = "500,00"
         self.escolher_data(pagina, (2026, 10, 10))  # o calendário da Superconta é o último do overlay
@@ -317,6 +318,7 @@ class TestNovaContaSuperconta(TesteF1Interface):
         pagina = self.abrir()
         self.abrir_nova_conta(pagina)
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
+        self.clicar(pagina, self.por_data(pagina, "modalidade_credito"))  # F1 À Vista, E5: na Nova superconta, À vista vem escolhida
         rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
         self.assertTrue({"Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
                          "Detalhamento da fatura", "Descrição (opcional)"} <= rotulos)
@@ -325,7 +327,7 @@ class TestNovaContaSuperconta(TesteF1Interface):
         self.assertIsNone(self.por_data(pagina, "superconta_em_desenvolvimento"))  # a faixa da 6.13 saiu
         self.assertEqual(self.rodape(pagina), ["Cancelar", "Salvar e adicionar compra", "Salvar superconta"])
         self.assertFalse(any(b.disabled for b in self.por_data(pagina, "rodape_nova_conta").content.controls[1].controls))
-        self.clicar(pagina, self.por_data(pagina, "modo_comum"))
+        self.clicar(pagina, self.por_data(pagina, "voltar_nova_superconta"))  # E5: Voltar da Nova superconta
         self.assertEqual(self.rodape(pagina), ["Cancelar", "Salvar conta"])
 
     def test_salvar_superconta_abre_os_detalhes(self):
@@ -354,6 +356,7 @@ class TestNovaContaSuperconta(TesteF1Interface):
         pagina = self.abrir()
         self.abrir_nova_conta(pagina)
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
+        self.clicar(pagina, self.por_data(pagina, "modalidade_credito"))  # F1 À Vista, E5: na Nova superconta, À vista vem escolhida
         self.clicar(pagina, self.por_data(pagina, "salvar_superconta"))
         self.assertIn("Digite um nome para a superconta.", self.textos(pagina))
         self.campo(pagina, "Nome da superconta").value = "Inter"
