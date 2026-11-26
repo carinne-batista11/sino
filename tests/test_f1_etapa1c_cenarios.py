@@ -20,7 +20,7 @@ class Base(TesteComBancoTemporario):
         self.auditoria = Auditoria(self, 0)
         self.u = self.auditoria.u
         self.cat = {x["nome"]: x["id"] for x in db.listar_categorias(self.u)}
-        self.sc = supercontas.criar_superconta(self.u, "Cartão", 1000.0, "2026-09-20", self.cat["Cartão de crédito"])
+        self.sc = supercontas.criar_superconta(self.u, "Cartão", 1000.0, "2026-09-20")  # E2: "Cartão de crédito" automática
         self.auditoria.supercontas.append(self.sc)
 
     def conferir(self, contexto="fim"):

@@ -303,15 +303,19 @@ class TestObservacao12Avatar(Base):
                 self.setUp()
 
     def test_outras_categorias_e_sem_categoria(self):
+        # E2 (D03): a categoria da superconta não se escolhe mais. Uma superconta legada com outra
+        # categoria ou sem nenhuma (gravada direto) volta à "Cartão de crédito" ao abrir o app, e Início
+        # mostra o avatar dela.
         for categoria in ("Lazer", "Mercado", None):
             with self.subTest(categoria=categoria):
                 self.abrir()  # popula a superconta (com a categoria Cartão de crédito)
-                supercontas.editar_superconta(self.sc, "2026-09", "Cartão do Nubank",
-                                              self.cat[categoria] if categoria else None, "Gastos do cartão.")
+                self.executar("UPDATE f1_supercontas SET categoria_id = ? WHERE id = ?",
+                              (self.cat[categoria] if categoria else None, self.sc))
                 pagina, _ = self.abrir_app()
                 self.entrar(pagina, "bia@sino.com", "senha5678")
                 identidade = self.conferir(pagina)
-                self.assertEqual(identidade[0], "avatar_categoria" if categoria else "avatar_sem_categoria")
+                self.assertEqual(identidade[0], "avatar_categoria")
+                self.assertEqual(supercontas.obter_superconta(self.sc)["categoria_id"], self.cat["Cartão de crédito"])
                 self.tearDown()
                 self.setUp()
 

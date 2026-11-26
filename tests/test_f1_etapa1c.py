@@ -255,14 +255,16 @@ class TestValorSoDaCompetencia(TesteSupercontas):
                                         "(SELECT id FROM contas)")[0][0], 0)
 
     def test_pendente_conta_na_categoria_herdada_no_grafico(self):
-        sc = supercontas.criar_superconta(self.usuario, "Loja", 10.0, "2026-09-05", self.cat["Moradia"])
+        sc = supercontas.criar_superconta(self.usuario, "Loja", 10.0, "2026-09-05")
         supercontas.adicionar_compra(sc, "Energia", 70.0, "mensal", "2026-09", termino="2026-11", variavel=True)
         supercontas.adicionar_compra(sc, "Gás", 30.0, "mensal", "2026-09", termino="2026-11", variavel=True,
                                      categoria_id=self.cat["Lazer"])
         contagem = db.pendentes_por_categoria(self.usuario, "2026-10-01", "2026-10-31")
-        self.assertEqual(contagem.get(self.cat["Moradia"]), 1)   # herdada da superconta
+        # E2 (D03): as duas supercontas têm a "Cartão de crédito" (antes: Loja = Moradia; Nubank sem categoria).
+        self.assertEqual(contagem.get(self.cat["Cartão de crédito"]), 2)  # herdadas: Energia (Loja) e Luz (Nubank)
         self.assertEqual(contagem.get(self.cat["Lazer"]), 1)     # própria
-        self.assertEqual(contagem.get(None), 1)  # só a "Luz" do Nubank (superconta sem categoria)
+        self.assertNotIn(None, contagem)  # nenhuma superconta fica sem categoria
+        self.assertNotIn(self.cat["Moradia"], contagem)
 
     def test_grafico_nao_conta_a_pendente_como_valor(self):
         supercontas.adicionar_compra(self.nubank, "Pão", 40.0, "unica", "2026-10")

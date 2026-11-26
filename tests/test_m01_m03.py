@@ -269,7 +269,7 @@ class TestM02Avatares(TesteDeLegibilidade):
         self.presentes = db.criar_categoria(usuario, "Presentes", None, "#A3410B")   # personalizada sem emoji
         self.viagem = db.criar_categoria(usuario, "Viagem", "🧳", "#0B6E4F")         # personalizada com emoji
         supercontas.garantir_tabelas()
-        self.sc = supercontas.criar_superconta(usuario, "Cartão", 900.0, "2026-09-20", cat["Cartão de crédito"])
+        self.sc = supercontas.criar_superconta(usuario, "Cartão", 900.0, "2026-09-20")  # E2: "Cartão de crédito" automática
         self.compras = {
             "Mercado": criar_lancamento_prototipo(self.sc, "Mercado", 100.0, "unica", "2026-09", categoria_id=cat["Moradia"]),
             "TV": criar_lancamento_prototipo(self.sc, "TV", 300.0, "parcelada", "2026-09", categoria_id=cat["Lazer"], parcelas=3),
@@ -347,12 +347,16 @@ class TestM02Avatares(TesteDeLegibilidade):
         self.assertTrue(any(isinstance(c, ft.Icon) and c.icon == ft.Icons.ADD_CIRCLE_OUTLINE for c in todos_de(linha_mais)))
 
     def test_sem_categoria_usa_o_avatar_padrao(self):
+        # F1 À Vista, E2 (D03): toda superconta tem a "Cartão de crédito"; a compra sem categoria própria
+        # herda-a e mostra o avatar dela. O avatar padrão fica para a conta comum sem categoria.
         pagina = self.abrir()
-        avatar_comum = self.assinatura(self.avatar(self.linha_inicio(pagina, "Comum sem categoria")))
+        avatar_comum = self.avatar(self.linha_inicio(pagina, "Comum sem categoria"))
+        self.assertEqual(avatar_comum.data, "avatar_sem_categoria")
+        cartao = next(c for c in db.listar_categorias(self.bia) if c["nome"] == "Cartão de crédito")
         self.detalhes(pagina, "Sem cat")
         avatar = self.avatar(self.linha_compra(pagina, self.sem))
-        self.assertEqual(avatar.data, "avatar_sem_categoria")
-        self.assertEqual(self.assinatura(avatar), avatar_comum)
+        self.assertEqual((avatar.data, avatar.bgcolor), ("avatar_categoria", cartao["cor"]))
+        self.assertNotEqual(self.assinatura(avatar), self.assinatura(avatar_comum))
 
     def test_alterar_a_categoria_da_compra_troca_o_avatar(self):
         pagina = self.abrir()
@@ -374,8 +378,8 @@ class TestM02Avatares(TesteDeLegibilidade):
                 self.assertEqual(self.avatar(self.linha_compra(pagina, self.compras["TV"])).bgcolor, cats["Lazer"]["cor"])
                 self.voltar(pagina)
                 self.detalhes(pagina, "Sem cat")
-                fundo = (ESCURO if escuro else CLARO)["icone_neutro_fundo"]
-                self.assertEqual(self.avatar(self.linha_compra(pagina, self.sem)).bgcolor, fundo)
+                # E2 (D03): a compra sem categoria própria herda a "Cartão de crédito" da superconta.
+                self.assertEqual(self.avatar(self.linha_compra(pagina, self.sem)).bgcolor, cats["Cartão de crédito"]["cor"])
 
     def voltar(self, pagina):
         botao = next(c for c in self.todos(pagina) if getattr(c, "on_click", None) and (

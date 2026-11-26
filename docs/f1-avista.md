@@ -77,7 +77,7 @@ Testes: `tests/test_f1_avista_v13.py` (28) + testes de versão atualizados para 
 introdução da v12. Evidências: `provas/e1_20261125/` e `logs/` do ambiente; relatório em
 `notas/RELATORIO_E1.md`.
 
-### Ressalvas para as próximas etapas
+### Ressalvas para as próximas etapas (E1; aceitas em 25/11, ficam registradas)
 
 1. Competências apagadas por "Somente este mês" antes da v13 não têm registro (não são inferíveis);
    com a permanência (E3), aparecerão como meses vazios. Só dados fictícios (o banco pessoal não tem
@@ -89,3 +89,66 @@ introdução da v12. Evidências: `provas/e1_20261125/` e `logs/` do ambiente; r
 4. Ensaio da cadeia v11 → v12 → v13 sobre cópia do banco pessoal: não feito (E1 autorizou só bases de
    teste); recomendado antes de qualquer integração.
 5. A integração local anterior (`2a33390`) ficou desatualizada em relação a esta etapa.
+
+## 5. E2 — categorias padrão e proteções (25/11/2026)
+
+Implementa D03 e D04 sem nova versão de schema (usa `categorias.chave` da v13).
+
+**Regras implementadas** (`database/db.py`, bloco "E2"):
+- **Catálogo:** `CATEGORIAS_PADRAO` — `cartao_credito` = "Cartão de crédito" 💳 `#A990D8` (a do catálogo
+  pré-criado); `compras_avista` = "Compras à vista" 💵 `#1976D2`. A cor é a preferida; se outra categoria do
+  usuário já a usa, vale a primeira livre da paleta (sem cor livre: sem cor gravada, os gráficos atribuem uma).
+- **Reaproveitamento:** a existente com o nome (ignorando maiúsculas e espaços, não acentos) é marcada, com o
+  mesmo id, ícone e cor; havendo duplicadas, a de menor id (as outras seguem comuns, sem mescla). Vale mesmo sem
+  superconta (o nome passa a ser reservado e a categoria, protegida).
+- **Criação:** só quando falta e uma superconta da modalidade precisa dela. No cadastro, a "Cartão de crédito" do
+  catálogo já nasce marcada; a "Compras à vista" não é criada para quem não tem superconta à vista (o catálogo
+  continua com 16).
+- **Atribuição automática:** `criar_superconta` grava a categoria da modalidade (crédito, nesta etapa); a rotina
+  corrige qualquer superconta com outra categoria ou sem nenhuma (D04).
+- **Rotina idempotente:** `db.garantir_categorias_padrao()`, para todos os usuários, numa transação
+  (`BEGIN IMMEDIATE`; falha desfaz tudo), chamada pelo app logo depois de `preparar_banco()`. Sem nada a fazer,
+  não grava nada (o arquivo não muda). Exige a v13.
+- **Proteção:** `editar_categoria` e `excluir_categoria` recusam as padrão (`CategoriaProtegidaError`), inclusive
+  nome, ícone e cor. A exclusão da conta do usuário apaga todas as categorias dele, inclusive as padrão.
+- **Nomes reservados:** criar ou renomear para "Cartão de crédito" ou "Compras à vista" (maiúsculas e espaços
+  ignorados) é recusado (`NomeReservadoError`); uma duplicada legada pode manter o próprio nome.
+- **Limite de 30:** conta só as personalizáveis (`contar_categorias_personalizaveis`).
+- **`listar_categorias`:** cada item ganhou `padrao` (bool). As padrão continuam listadas para gráficos, Início e
+  Detalhes.
+- **Supercontas:** `criar_superconta(..., *, descricao=None)` e `editar_superconta(..., *, descricao=None,
+  total=None, data_vencimento=None)`: o parâmetro de categoria saiu (chamá-lo é erro), e a categoria não se edita.
+  Herança da M02 (dinâmica, sem gravar na compra) inalterada.
+
+**Interface** (`backend/main.py`), só o necessário:
+- seletores de categoria (Nova conta, Editar conta, Adicionar e Editar compra) sem as padrão; a que já está na
+  conta ou compra em edição continua na lista (associação preservada);
+- Nova conta → Superconta e Editar superconta: sem o seletor de categoria (o Detalhamento ocupa a linha);
+  mensagem de alteração "Nome e descrição valem para todas as faturas";
+- tela Categorias: as padrão aparecem sem "+", editar e excluir, com um cadeado ("Categoria padrão das
+  supercontas: não pode ser editada nem excluída");
+- limite de 30 na interface conta só as personalizáveis; o diálogo de categoria mostra a mensagem de nome reservado;
+- inicialização: `garantir_categorias_padrao()` depois de `preparar_banco()` (falha = tela de erro, como a migração).
+
+**Banco fictício:** "Cartão de crédito" (id 7) marcada; "teste D4" passou de Esportes para Cartão de crédito;
+compras com categoria própria (3) e contas comuns inalteradas; 7 compras sem categoria própria seguem herdando
+(agora "Cartão de crédito"). Única fatia alterada: 11/2026, R$ 100,00 de Esportes para Cartão de crédito; totais
+iguais em todos os meses. Segunda inicialização sem gravação. SHA `9250228d…`.
+
+**Testes:** `tests/test_f1_avista_e2_categorias.py` (39) e os testes que dependiam da categoria escolhida ou de
+"Sem categoria" para supercontas, atualizados para a regra nova (lista em `notas/RELATORIO_E2.md`).
+
+### Ressalvas da E2
+
+1. **Paleta e limite (decisão pendente):** a paleta tem 30 cores e a cor é única entre as categorias do usuário.
+   Como a "Cartão de crédito" (e a "Compras à vista", quando existir) ocupa uma cor da paleta e não conta no
+   limite, a 30ª categoria personalizável (a 29ª, quando a "Compras à vista" também existir) não encontra cor
+   livre: a interface abre o formulário, mas recusa ao salvar com a mensagem de cor em uso. Pela camada de dados, com uma cor fora da paleta, as 30 são aceitas. Alternativas
+   para decidir: (a) as cores das padrão não bloqueiam a paleta (pode haver duas fatias da mesma cor);
+   (b) cores das padrão fora da paleta; (c) ampliar a paleta. Nada foi decidido nesta etapa.
+2. **Nova conta aberta pelo "+" de uma categoria:** a opção Superconta continua visível (a superconta ignora a
+   categoria pré-selecionada e recebe a "Cartão de crédito"). Esconder a opção fica para o novo fluxo da E5.
+3. **Conferência visual** da tela Categorias (cadeado) e dos formulários sem seletor: feita por testes de
+   interface (página simulada); a verificação na interface real fica para a sua validação ou para a E6.
+4. **Banco pessoal:** já tem "Cartão de crédito" (id 7, sem uso); com a E2 integrada ela seria marcada na
+   primeira inicialização. Nada foi feito nele.

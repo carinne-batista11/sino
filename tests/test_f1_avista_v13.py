@@ -71,8 +71,9 @@ class BaseV13(TesteSupercontas):
         self.pagar_parcial("2026-09", 50.0)
         comum = db.criar_conta_unica(self.usuario, "Luz", 100.0, "2026-09-10")
         pagamentos.registrar_pagamento_parcial(comum, 40_00, "2026-09-10")
-        self.outra = supercontas.criar_superconta(self.usuario, "Cartão B", 100.0, "2026-11-05",
-                                                  categoria_id=self.cat["Lazer"], descricao="Segunda")
+        self.outra = supercontas.criar_superconta(self.usuario, "Cartão B", 100.0, "2026-11-05", descricao="Segunda")
+        # Na v12 a categoria da superconta era escolhida: uma com categoria própria (a E2 não muda a migração).
+        self.executar("UPDATE f1_supercontas SET categoria_id = ? WHERE id = ?", (self.cat["Lazer"], self.outra))
         # Compra anterior à primeira fatura: a competência inicial é a menor conhecida.
         supercontas.criar_lancamento(self.outra, "Antiga", 25.0, "unica", "2026-08")
         supercontas.gerar_e_sincronizar(self.usuario, "2026-12")
@@ -137,9 +138,11 @@ class TestBancoNovoV13(BaseV13):
                                         (outra,)), [("credito", "2027-01")])
 
     def test_nada_alem_da_estrutura_categorias_e_compras_sem_valores_novos(self):
-        """E1: nenhuma regra de negócio -- chave, forma de pagamento e competências excluídas vazias."""
+        """E1: nenhuma regra de negócio -- forma de pagamento e competências excluídas vazias. E2 (D03): só
+        a "Cartão de crédito" do catálogo fica marcada (testes em test_f1_avista_e2_categorias)."""
         self.popular()
-        self.assertEqual(self.consultar("SELECT COUNT(*) FROM categorias WHERE chave IS NOT NULL"), [(0,)])
+        self.assertEqual(self.consultar("SELECT nome, chave FROM categorias WHERE chave IS NOT NULL"),
+                         [("Cartão de crédito", "cartao_credito")])
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_lancamentos WHERE forma_pagamento IS NOT NULL"),
                          [(0,)])
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_competencias_excluidas"), [(0,)])

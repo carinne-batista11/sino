@@ -383,8 +383,8 @@ class TestLinhaComprasNaoDetalhadas(TesteRefinamento):
 
     def test_saldo_grande_segue_a_regra(self):
         pagina = self.abrir(escuro=False)
-        supercontas.editar_superconta(self.sc, "2026-09", "Cartão do Nubank", categoria_id=self.cat["Cartão de crédito"],
-                                      descricao="Gastos do cartão.", total=20800.0)
+        supercontas.editar_superconta(self.sc, "2026-09", "Cartão do Nubank", descricao="Gastos do cartão.",
+                                      total=20800.0)
         pagina.width = 1000
         self.abrir_detalhes(pagina)
         nao = "f1_linha_nao_detalhado"

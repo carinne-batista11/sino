@@ -284,7 +284,8 @@ class TestSimulacaoSemCopia(TesteSupercontas):
 
 class TestIntegridadeComExclusoesOficiais(TesteSupercontas):
     def test_excluir_categoria_tira_a_categoria_da_superconta(self):
-        supercontas.editar_superconta(self.nubank, "2026-09", "Nubank", self.cat["Mercado"])
+        # E2 (D03): só uma superconta legada pode ter outra categoria (gravada direto, como antes da E2).
+        self.executar("UPDATE f1_supercontas SET categoria_id = ? WHERE id = ?", (self.cat["Mercado"], self.nubank))
         self.assertTrue(db.excluir_categoria(self.usuario, self.cat["Mercado"]))
         self.assertIsNone(supercontas.obter_superconta(self.nubank)["categoria_id"])
         self.assertEqual(self.consultar("PRAGMA foreign_key_check"), [])

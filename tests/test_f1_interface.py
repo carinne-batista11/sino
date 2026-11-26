@@ -36,7 +36,7 @@ class TesteF1Interface(TesteDeLegibilidade):
         self.cat = {c["nome"]: c["id"] for c in db.listar_categorias(usuario)}
         supercontas.garantir_tabelas()
         self.sc = supercontas.criar_superconta(usuario, "Cartão do Nubank", 800.0, "2026-09-20",
-                                               self.cat["Cartão de crédito"], "Gastos do cartão.")
+                                               descricao="Gastos do cartão.")  # E2: "Cartão de crédito" automática
         self.mercado = criar_lancamento_prototipo(self.sc, "Mercado", 400.0, "unica", "2026-09",
                                                     categoria_id=self.cat["Moradia"], data_compra="2026-09-05")
         self.tv = criar_lancamento_prototipo(self.sc, "TV", 300.0, "parcelada", "2026-09",
@@ -299,7 +299,7 @@ class TestNovaContaSuperconta(TesteF1Interface):
         self.campo(pagina, "Nome da superconta").value = "Cartão Inter"
         self.campo(pagina, "Valor total da fatura").value = "500,00"
         self.escolher_data(pagina, (2026, 10, 10))  # o calendário da Superconta é o último do overlay
-        self.campo(pagina, "Categoria").value = str(self.cat["Cartão de crédito"])  # 6.13: sem on_select
+        # E2 (D03): sem seletor de categoria; a "Cartão de crédito" é atribuída ao salvar.
         self.campo(pagina, "Descrição (opcional)").value = "Cartão PJ"
 
     def test_conta_comum_e_o_padrao_e_nada_muda(self):
@@ -316,8 +316,9 @@ class TestNovaContaSuperconta(TesteF1Interface):
         self.abrir_nova_conta(pagina)
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
         rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
-        self.assertTrue({"Nome da superconta", "Valor total da fatura", "Vencimento da fatura", "Categoria",
+        self.assertTrue({"Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
                          "Detalhamento da fatura", "Descrição (opcional)"} <= rotulos)
+        self.assertNotIn("Categoria", rotulos)  # E2 (D03): a categoria vem da modalidade
         self.assertEqual(self.campo(pagina, "Detalhamento da fatura").value, "Adicione suas compras depois de salvar.")
         self.assertIsNone(self.por_data(pagina, "superconta_em_desenvolvimento"))  # a faixa da 6.13 saiu
         self.assertEqual(self.rodape(pagina), ["Cancelar", "Salvar e adicionar compra", "Salvar superconta"])

@@ -110,8 +110,10 @@ class TestUsuariosNovos(TesteComBancoTemporario):
 
     def test_usuario_com_o_catalogo_antigo_nao_e_alterado(self):
         # A lista nova não mexe em quem já tem categorias.
+        # Gravadas direto, como no banco de antes: desde a E2 da F1 À Vista, "Cartão de crédito" é um nome
+        # reservado e criar_categoria o recusa.
         for nome in CATALOGO_ANTERIOR:
-            db.criar_categoria(self.uid, nome)
+            self.executar("INSERT INTO categorias (usuario_id, nome) VALUES (?, ?)", (self.uid, nome))
         antes = self.categorias()
         self.assertEqual(db.inicializar_categorias_padrao(self.uid), [])
         self.assertEqual(self.categorias(), antes)

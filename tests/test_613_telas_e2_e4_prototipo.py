@@ -304,6 +304,9 @@ class TestCategorias(BaseTelas):
         for linha in linhas:
             nome = next(t.value for t in percorrer(linha) if isinstance(t, ft.Text) and t.size == 16)
             botoes = [b for b in percorrer(linha) if isinstance(b, ft.IconButton)]
+            if nome == "Cartão de crédito":  # F1 À Vista, E2 (D03): categoria padrão, só o cadeado
+                self.assertEqual(botoes, [])
+                continue
             self.assertEqual([self.nome_acessivel(b) for b in botoes],
                              [f"Nova conta na categoria {nome}", f"Editar categoria {nome}",
                               f"Excluir categoria {nome}"])
@@ -338,7 +341,9 @@ class TestCategoriasEstreita(BaseTelas):
         for linha in linhas:
             self.assertEqual(linha.data, "linha_categoria_empilhada")
             self.assertIsInstance(linha.content, ft.Column)
-            self.assertEqual(len([b for b in percorrer(linha) if isinstance(b, ft.IconButton)]), 3)
+            padrao = "Cartão de crédito" in [t.value for t in percorrer(linha) if isinstance(t, ft.Text)]
+            # F1 À Vista, E2 (D03): a categoria padrão das supercontas fica sem botões (só o cadeado).
+            self.assertEqual(len([b for b in percorrer(linha) if isinstance(b, ft.IconButton)]), 0 if padrao else 3)
             nome = next(t for t in percorrer(linha) if isinstance(t, ft.Text) and t.size == 16)
             self.assertIsNone(nome.max_lines)
             self.assertNotEqual(nome.overflow, ft.TextOverflow.ELLIPSIS)

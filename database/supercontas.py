@@ -30,7 +30,7 @@ decisões F1-01 a F1-16. O que mudou em relação ao protótipo:
   * D6: o novo total da parcelada recalcula todas as parcelas livres.
 
 Modelo:
-  * superconta (`f1_supercontas`): nome, dia de vencimento, categoria e
+  * superconta (`f1_supercontas`): nome, dia de vencimento, categoria (E2: a padrão da modalidade) e
     descrição; não tem recorrência própria nem cria cobranças só por existir;
   * fatura (`f1_faturas` + uma linha de `contas`): uma por competência
     ("AAAA-MM"). `total_informado` é o total COMPLETO que o usuário informou
@@ -919,10 +919,12 @@ def faturas_pendentes_de_conciliacao(usuario_id, inicio, fim):
 # ------------------------------------------------------------------
 #  Superconta e faturas
 # ------------------------------------------------------------------
-def criar_superconta(usuario_id, nome, total, data_vencimento, categoria_id=None, descricao=None):
+def criar_superconta(usuario_id, nome, total, data_vencimento, *, descricao=None):
     """Superconta + a primeira fatura (competência do vencimento) com o valor
-    inicial informado, que começa todo não detalhado. `categoria_id`: herdada
-    por "+ <nome>" nos gráficos. Sem recorrência própria."""
+    inicial informado, que começa todo não detalhado. Sem recorrência própria.
+    E2 (D03): a categoria não é escolhida -- é a padrão da modalidade (crédito:
+    "Cartão de crédito", criada se faltar), herdada pelas compras sem categoria
+    própria e pelo restante não detalhado nos gráficos."""
     _validar_nome(nome, "Digite um nome para a superconta.")
     descricao = limites.normalizar_descricao(descricao)
     db._validar_textos_conta(nome, descricao)
@@ -932,6 +934,7 @@ def criar_superconta(usuario_id, nome, total, data_vencimento, categoria_id=None
 
     def operacao(cursor):
         # v13 (E1): a competência inicial é a da primeira fatura (modalidade: crédito, o padrão).
+        categoria_id = db.categoria_da_modalidade_no_cursor(cursor, usuario_id, "credito")
         cursor.execute(
             "INSERT INTO f1_supercontas (usuario_id, nome, dia_vencimento, categoria_id, descricao, "
             "competencia_inicial) VALUES (?, ?, ?, ?, ?, ?)",
@@ -973,11 +976,11 @@ def _mudar_vencimento(cursor, superconta_id, competencia, data_vencimento):
             cursor.execute("UPDATE contas SET data_vencimento = ? WHERE id = ?", (data_da_fatura(dia, comp), conta_id))
 
 
-def editar_superconta(superconta_id, competencia, nome, categoria_id=None, descricao=None,
-                      total=None, data_vencimento=None):
+def editar_superconta(superconta_id, competencia, nome, *, descricao=None, total=None, data_vencimento=None):
     """
     Editar superconta (decisão 5), numa transação só:
-      * nome, categoria e descrição: a superconta toda (todas as competências);
+      * nome e descrição: a superconta toda (todas as competências); a
+        categoria não se edita (E2, D03: é a padrão da modalidade);
       * `total`: só a fatura de `competencia` (nunca abaixo dos lançamentos nem
         do já pago); `None` = não alterar;
       * `data_vencimento` (ISO, no mês de `competencia`): ver _mudar_vencimento;
@@ -993,8 +996,8 @@ def editar_superconta(superconta_id, competencia, nome, categoria_id=None, descr
 
     def operacao(cursor):
         _dados_superconta(cursor, superconta_id)
-        cursor.execute("UPDATE f1_supercontas SET nome = ?, categoria_id = ?, descricao = ? WHERE id = ?",
-                       (nome, categoria_id, descricao, superconta_id))
+        cursor.execute("UPDATE f1_supercontas SET nome = ?, descricao = ? WHERE id = ?",
+                       (nome, descricao, superconta_id))
         if data_vencimento is not None:
             _mudar_vencimento(cursor, superconta_id, competencia, data_vencimento)
         if total is not None:

@@ -243,8 +243,9 @@ class TestCategoria(TesteColunas):
     def test_heranca_dinamica(self):
         pagina = self.abrir_em(1000)
         feira = criar_lancamento_prototipo(self.sc, "Feira", 50.0, "unica", "2026-09")
-        supercontas.editar_superconta(self.sc, "2026-09", "Cartão do Nubank", categoria_id=self.cat["Lazer"],
-                                      descricao="Gastos do cartão.")
+        # E2 (D03): a categoria da superconta não se edita mais; gravada direto, só para provar que a
+        # herança é lida na hora.
+        self.executar("UPDATE f1_supercontas SET categoria_id = ? WHERE id = ?", (self.cat["Lazer"], self.sc))
         self.reabrir(pagina)
         self.assertEqual(self.categoria(pagina, f"f1_compra_{feira}"), ["Lazer"])
         self.assertEqual(self.categoria(pagina, "f1_linha_nao_detalhado"), ["Lazer"])

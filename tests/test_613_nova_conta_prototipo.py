@@ -602,8 +602,9 @@ class TestSuperconta(Base):
 
     def test_formulario_visual_e_mensagem(self):
         self.assertTrue(self.selecionado(self.com_data("modo_superconta")))
+        # F1 À Vista, E2 (D03): sem o seletor de Categoria (a superconta recebe a categoria da modalidade).
         self.assertEqual(self.rotulos(), ["Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
-                                          "Categoria", "Detalhamento da fatura", "Descrição (opcional)"])
+                                          "Detalhamento da fatura", "Descrição (opcional)"])
         # F1 sobre a 6.13.1: a faixa "Supercontas em desenvolvimento" saiu (a Superconta grava).
         textos = [c.value for c in self.controles(ft.Text)]
         self.assertNotIn(main.TITULO_SUPERCONTA_EM_DESENVOLVIMENTO, textos)
@@ -633,7 +634,8 @@ class TestSuperconta(Base):
     def test_nada_e_gravado_e_nao_ha_nova_categoria(self):
         self.escrever("Nome da superconta", "Cartão")
         self.escrever("Valor total da fatura", "800,00")
-        self.assertNotIn(main.SENTINELA_NOVA_CATEGORIA, [o.key for o in self.campo("Categoria").options])
+        # F1 À Vista, E2 (D03): não há seletor de categoria (nem "+ Nova categoria") na Superconta.
+        self.assertFalse(any(c.label == "Categoria" for c in self.controles((ft.TextField, ft.Dropdown))))
         con = db.conectar()
         try:
             antes = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for (t,) in con.execute(

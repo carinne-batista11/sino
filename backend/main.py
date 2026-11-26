@@ -1512,6 +1512,8 @@ def preparar_banco_ou_exibir_erro(page, cores=modulo_cores):
     """
     try:
         resultado = database.preparar_banco()
+        # E2 (D03/D04): categorias padrão das supercontas, idempotente (sem nada a fazer, nada é gravado).
+        database.garantir_categorias_padrao()
     except Exception:
         print("Sino: falha ao preparar o banco de dados; o app não foi iniciado.", file=sys.stderr)
         traceback.print_exc()
@@ -5673,7 +5675,7 @@ def main(page: ft.Page):
                 campo_categoria_edit = ft.Dropdown(
                     label="Categoria",
                     value=str(categoria_id_original) if categoria_id_original is not None else "",
-                    options=montar_opcoes_categoria(), color=cores.texto_principal,
+                    options=montar_opcoes_categoria(categoria_id_original), color=cores.texto_principal,
                     expand=True, border_radius=RAIO_EDICAO, border_width=1, focused_border_width=2,
                     text_size=15,
                     leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
@@ -5708,7 +5710,7 @@ def main(page: ft.Page):
                         categorias_atuais.update(
                             {c["id"]: c["nome"] for c in database.listar_categorias(usuario_atual["id"])}
                         )
-                        campo_categoria_edit.options = montar_opcoes_categoria()
+                        campo_categoria_edit.options = montar_opcoes_categoria(categoria_id_original)
                         campo_categoria_edit.value = str(categoria_id)
                         ultima_categoria_valida_edit["valor"] = campo_categoria_edit.value
                         page.update()
@@ -7409,7 +7411,7 @@ def main(page: ft.Page):
             # caso do limite ter sido alcançado por outra via entre a
             # abertura do diálogo e o clique em Salvar.
             if not cat:
-                total_categorias = len(database.listar_categorias(usuario_atual["id"]))
+                total_categorias = database.contar_categorias_personalizaveis(usuario_atual["id"])
                 if total_categorias >= database.LIMITE_CATEGORIAS_POR_USUARIO:
                     erro.value = (
                         f"Você atingiu o limite máximo de "
@@ -7437,6 +7439,11 @@ def main(page: ft.Page):
                 # 5.13: o cinza é reservado a "Sem categoria" (a paleta não o
                 # oferece; esta é a barreira da gravação).
                 erro.value = "Essa cor é reservada para “Sem categoria”. Escolha outra."
+                page.update()
+                return
+            except (database.NomeReservadoError, database.CategoriaProtegidaError) as recusa:
+                # E2 (D03): nomes das categorias padrão das supercontas são reservados.
+                erro.value = str(recusa)
                 page.update()
                 return
             except ValueError as erro_valor:
@@ -7513,8 +7520,12 @@ def main(page: ft.Page):
     # categorias mudar (ex.: depois de criar uma categoria sem sair da
     # tela). SENTINELA_NOVA_CATEGORIA nunca colide com um categoria_id real
     # (sempre str(int)) nem com "" (Sem categoria).
-    def montar_opcoes_categoria():
-        categorias_atuais = database.listar_categorias(usuario_atual["id"])
+    # E2 (D03): as categorias padrão das supercontas não são oferecidas; só a
+    # que já está na conta ou compra em edição (`manter_id`) continua na lista,
+    # para a associação existente ser preservada.
+    def montar_opcoes_categoria(manter_id=None):
+        categorias_atuais = [c for c in database.listar_categorias(usuario_atual["id"])
+                             if not c["padrao"] or c["id"] == manter_id]
         return (
             [ft.dropdown.Option(key="", text="Sem categoria")]
             + [
@@ -7542,7 +7553,7 @@ def main(page: ft.Page):
         # limite. A segunda barreira (dentro de abrir_dialogo_categoria/salvar)
         # continua intacta para o caso de o limite ser atingido por outra via
         # entre a abertura do formulário e o clique em Salvar.
-        total_categorias = len(database.listar_categorias(usuario_atual["id"]))
+        total_categorias = database.contar_categorias_personalizaveis(usuario_atual["id"])  # E2: sem as padrão
         if total_categorias >= database.LIMITE_CATEGORIAS_POR_USUARIO:
             mostrar_limite_categorias()
             return
@@ -8314,7 +8325,16 @@ def main(page: ft.Page):
         def linha_categoria(cat):
             # RNF14 (6.9.1): nomes com o da categoria, refeitos por atualizar_lista()
             # quando ela é renomeada.
-            acoes = ft.Row(spacing=8, tight=True, controls=[
+            # E2 (D03): categoria padrão das supercontas -- sem "+", editar e excluir (não é oferecida
+            # para contas e não pode ser alterada); só um cadeado com a explicação.
+            acoes = ft.Row(spacing=8, tight=True, data="categoria_padrao", controls=[
+                ft.Container(width=40, height=40, alignment=ft.Alignment.CENTER,
+                             tooltip="Categoria padrão das supercontas: não pode ser editada nem excluída.",
+                             content=icone_com_nome(ft.Icons.LOCK_OUTLINE,
+                                                    f"{cat['nome']}: categoria padrão das supercontas, "
+                                                    "não pode ser editada nem excluída",
+                                                    cores.texto_secundario, 20)),
+            ]) if cat.get("padrao") else ft.Row(spacing=8, tight=True, controls=[
                 botao_da_categoria(ft.Icons.ADD, f"Nova conta na categoria {cat['nome']}", cores.acao_primaria,
                                    cores.acao_suave_fundo,
                                    lambda e, c=cat: mostrar_tela_nova_conta(categoria_pre_selecionada=c["id"]),
@@ -10796,39 +10816,7 @@ def main(page: ft.Page):
             page.show_dialog(seletor_data)
 
         campo_data.on_click = abrir_seletor
-        categoria_original = sc["categoria_id"]
-
-        def seta_e_lapis(seta):
-            return ft.Row(tight=True, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                ft.Icon(seta, size=24, color=cores.texto_secundario),
-                ft.Container(width=1, height=24, bgcolor=cores.divisor),
-                icone_com_nome(ft.Icons.EDIT_OUTLINED, "Editar categoria", cores.texto_secundario, 20)])
-
-        campo_categoria = ft.Dropdown(
-            label="Categoria", value=str(categoria_original) if categoria_original is not None else "",
-            options=montar_opcoes_categoria(), color=cores.texto_principal, expand=True, border_radius=RAIO_EDICAO,
-            border_width=1, focused_border_width=2, text_size=15,
-            leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
-            trailing_icon=seta_e_lapis(ft.Icons.ARROW_DROP_DOWN), selected_trailing_icon=seta_e_lapis(ft.Icons.ARROW_DROP_UP),
-            **estilo_lista())
-        ultima_categoria = {"valor": campo_categoria.value}
-
-        def ao_mudar_categoria(e):
-            if campo_categoria.value != SENTINELA_NOVA_CATEGORIA:
-                ultima_categoria["valor"] = campo_categoria.value
-                atualizar()
-                return
-            campo_categoria.value = ultima_categoria["valor"]
-            page.update()
-
-            def ao_criar(categoria_id):
-                campo_categoria.options = montar_opcoes_categoria()
-                campo_categoria.value = str(categoria_id)
-                ultima_categoria["valor"] = campo_categoria.value
-                atualizar()
-            abrir_criacao_categoria(ao_criar)
-
-        campo_categoria.on_select = ao_mudar_categoria
+        # E2 (D03): sem seletor de categoria -- a da superconta é a padrão da modalidade.
         compras = [l for l in f["lancamentos"] if not l["nao_detalhado"]]
         botao_gerenciar_campo = ft.IconButton(
             icon=icone_com_nome(ft.Icons.CHEVRON_RIGHT, "Gerenciar compras", cores.acao_primaria, 24),
@@ -10880,7 +10868,6 @@ def main(page: ft.Page):
                 (campo_nome.value or "").strip() != sc["nome"]
                 or total is None or database.centavos_de(total) != database.centavos_de(f["total"])
                 or data_escolhida["valor"] != vencimento_original
-                or (int(campo_categoria.value) if campo_categoria.value else None) != categoria_original
                 or limites.normalizar_descricao(campo_descricao.value) != limites.normalizar_descricao(descricao_original)
             )
 
@@ -10925,21 +10912,16 @@ def main(page: ft.Page):
             nova_data = data_escolhida["valor"].isoformat() if data_escolhida["valor"] != vencimento_original else None
             try:
                 supercontas.editar_superconta(
-                    superconta_id, competencia, nome, int(campo_categoria.value) if campo_categoria.value else None,
-                    descricao, total=novo_total, data_vencimento=nova_data)
+                    superconta_id, competencia, nome, descricao=descricao, total=novo_total, data_vencimento=nova_data)
             except (supercontas.SupercontaError, database.ValorMenorQuePagoError,
                     limites.LimiteDeCaracteresError) as recusa:
                 erro.value = f1_mensagem_de_recusa(recusa)
                 page.update()
                 return
             # Padrão de Editar conta: só os campos alterados, com o valor anterior e o novo.
-            nomes_categorias = {c_id: c["nome"] for c_id, c in f1_categorias().items()}
-            categoria_nova = int(campo_categoria.value) if campo_categoria.value else None
             mensagem = montar_mensagem_alteracao(
                 sc["nome"], nome, f["total"], total if novo_total is not None else f["total"],
                 vencimento_original, data_escolhida["valor"],
-                categoria_nome_antiga=nomes_categorias.get(categoria_original),
-                categoria_nome_nova=nomes_categorias.get(categoria_nova),
                 descricao_antiga=descricao_original, descricao_nova=descricao) or ""
             mes = f1_nome_competencia(competencia).lower()
             mensagem = mensagem.replace("o valor de ", f"o total da fatura de {mes} de ", 1)
@@ -10949,9 +10931,8 @@ def main(page: ft.Page):
                               f"{formatar_moeda(max(0.0, total - f['detalhado']))}.")
             if nova_data is not None:
                 frases.append(f"O novo vencimento vale para a fatura de {mes} e as próximas sem pagamentos.")
-            if (nome != sc["nome"] or categoria_nova != categoria_original
-                    or descricao != limites.normalizar_descricao(descricao_original)):
-                frases.append("Nome, categoria e descrição valem para todas as faturas.")
+            if nome != sc["nome"] or descricao != limites.normalizar_descricao(descricao_original):
+                frases.append("Nome e descrição valem para todas as faturas.")
             f1_dialogo_alteracao_salva([frase for frase in frases if frase], detalhes)
 
         # Etapa 1B (Observação 08): contadores dentro dos campos, ao lado do lápis.
@@ -10977,8 +10958,7 @@ def main(page: ft.Page):
                 ft.Container(col=12, content=campo_nome),
                 ft.Container(col={"xs": 12, "md": 6}, content=campo_valor),
                 ft.Container(col={"xs": 12, "md": 6}, content=campo_data),
-                ft.Container(col={"xs": 12, "md": 6}, content=ft.Row(controls=[campo_categoria])),
-                ft.Container(col={"xs": 12, "md": 6}, content=campo_detalhamento),
+                ft.Container(col=12, content=campo_detalhamento),
                 ft.Container(col=12, content=campo_descricao),
                 ft.Container(col=12, content=resumo),
             ]),
@@ -11796,7 +11776,7 @@ def main(page: ft.Page):
 
         campo_categoria = ft.Dropdown(
             label="Categoria", value=str(categoria_original) if categoria_original is not None else "",
-            options=montar_opcoes_categoria(), color=cores.texto_principal, expand=True, border_radius=RAIO_EDICAO,
+            options=montar_opcoes_categoria(categoria_original), color=cores.texto_principal, expand=True, border_radius=RAIO_EDICAO,
             border_width=1, focused_border_width=2, text_size=15, disabled=l["nao_detalhado"],
             leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
             trailing_icon=seta_e_lapis(ft.Icons.ARROW_DROP_DOWN), selected_trailing_icon=seta_e_lapis(ft.Icons.ARROW_DROP_UP),
@@ -11926,7 +11906,7 @@ def main(page: ft.Page):
             page.update()
 
             def ao_criar(categoria_id):
-                campo_categoria.options = montar_opcoes_categoria()
+                campo_categoria.options = montar_opcoes_categoria(categoria_original)
                 campo_categoria.value = str(categoria_id)
                 ultima_categoria["valor"] = campo_categoria.value
                 atualizar()
@@ -12332,14 +12312,7 @@ def main(page: ft.Page):
             ),
             **estilo_criacao(ft.Icons.EVENT_OUTLINED),
         )
-        # Sem "+ Nova categoria" no formulário da Superconta (como na 6.13).
-        campo_categoria_sc = ft.Dropdown(
-            label="Categoria", value="", color=cores.texto_principal, expand=True,
-            options=[o for o in montar_opcoes_categoria() if o.key != SENTINELA_NOVA_CATEGORIA],
-            border_radius=RAIO_EDICAO, border_width=1, focused_border_width=2, text_size=15,
-            leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
-            data="categoria_superconta", **estilo_lista(),
-        )
+        # E2 (D03): sem seletor de categoria na Superconta -- ela recebe a categoria padrão da modalidade.
         campo_detalhamento = ft.TextField(
             label="Detalhamento da fatura", value="Adicione suas compras depois de salvar.", read_only=True,
             can_request_focus=False, multiline=True, min_lines=1, max_lines=3, color=cores.texto_principal,
@@ -12416,9 +12389,7 @@ def main(page: ft.Page):
                 return
             try:
                 superconta_id = supercontas.criar_superconta(
-                    usuario_atual["id"], nome, valor, vencimento.isoformat(),
-                    categoria_id=int(campo_categoria_sc.value) if campo_categoria_sc.value else None,
-                    descricao=descricao)
+                    usuario_atual["id"], nome, valor, vencimento.isoformat(), descricao=descricao)
             except (supercontas.SupercontaError, limites.LimiteDeCaracteresError) as recusa:
                 erro.value = str(recusa)
                 page.update()
@@ -12467,7 +12438,7 @@ def main(page: ft.Page):
                 grade.controls = [
                     celula(faixa_superconta), celula(campo_nome_sc),
                     celula(campo_valor_sc, meia_sc), celula(campo_data_sc, meia_sc),
-                    celula(ft.Row(controls=[campo_categoria_sc]), meia_sc), celula(campo_detalhamento, meia_sc),
+                    celula(campo_detalhamento),
                     celula(campo_descricao_sc), celula(nota_superconta),
                 ]
                 linha_botoes.controls = [botao_cancelar_sc, botao_salvar_e_adicionar, botao_salvar_sc]

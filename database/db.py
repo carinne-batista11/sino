@@ -4205,7 +4205,7 @@ CORES_CATEGORIAS_PRE_CRIADAS = [
     "#00897B",  # Finanças
 ]
 
-LIMITE_CATEGORIAS_POR_USUARIO = 30  # 5.11, contando as pré-criadas
+LIMITE_CATEGORIAS_POR_USUARIO = 30  # 5.11, contando as pré-criadas; E2 (D03): sem as padrão das supercontas
 
 # 5.13/5.25 (Etapa 5): cinza reservado ao agrupamento "Sem categoria" --
 # nenhuma categoria pode usá-lo (não está na paleta, e a gravação recusa).
@@ -4275,17 +4275,20 @@ def criar_categoria(usuario_id, nome, icone=None, cor=None):
 
     Operação transacional. Retorna o id da categoria criada. O cinza
     reservado a "Sem categoria" é recusado (`CorReservadaError`, 5.13).
+
+    E2 (D03): as categorias padrão das supercontas não contam no limite, e
+    os nomes delas são reservados (`NomeReservadoError`).
     """
     validar_limite("nome_categoria", nome, LIMITE_NOME_CATEGORIA)
     _recusar_cor_reservada(cor)
+    _recusar_nome_reservado(nome)
 
     conexao = sqlite3.connect(NOME_DO_BANCO)
     conexao.isolation_level = None  # controle explícito de transação (BEGIN/COMMIT/ROLLBACK)
     conexao.execute("PRAGMA foreign_keys = ON;")
     cursor = conexao.cursor()
     try:
-        cursor.execute("SELECT COUNT(*) FROM categorias WHERE usuario_id = ?", (usuario_id,))
-        if cursor.fetchone()[0] >= LIMITE_CATEGORIAS_POR_USUARIO:
+        if _contar_personalizaveis(cursor, usuario_id) >= LIMITE_CATEGORIAS_POR_USUARIO:
             raise ValueError(
                 f"limite de {LIMITE_CATEGORIAS_POR_USUARIO} categorias atingido "
                 f"para o usuário {usuario_id}"
@@ -4356,7 +4359,8 @@ def inicializar_categorias_padrao(usuario_id):
 
 
 def _inserir_categorias_padrao(cursor, usuario_id):
-    """Insere o catálogo pré-criado na transação de quem chama; devolve os ids."""
+    """Insere o catálogo pré-criado na transação de quem chama; devolve os ids. E2 (D03): no schema
+    v13, a "Cartão de crédito" do catálogo já nasce marcada como categoria padrão das supercontas."""
     ids_criados = []
     for indice, (nome, icone) in enumerate(CATEGORIAS_PRE_CRIADAS):
         cursor.execute(
@@ -4364,19 +4368,181 @@ def _inserir_categorias_padrao(cursor, usuario_id):
             (usuario_id, nome, icone, CORES_CATEGORIAS_PRE_CRIADAS[indice]),
         )
         ids_criados.append(cursor.lastrowid)
+    if _coluna_existe(cursor, "categorias", "chave"):
+        _garantir_categorias_padrao_no_cursor(cursor, usuario_id)
     return ids_criados
 
 
 def listar_categorias(usuario_id):
+    """Todas as categorias do usuário, por nome. `padrao` (E2, D03): True nas categorias padrão das
+    supercontas ("Cartão de crédito" e "Compras à vista"), que a interface mostra sem editar/excluir e
+    não oferece nos seletores; elas continuam aqui porque os gráficos, Início e Detalhes precisam do
+    nome, do ícone e da cor delas."""
     conexao = conectar()
     cursor = conexao.cursor()
+    chave = "chave" if _coluna_existe(cursor, "categorias", "chave") else "NULL"
     cursor.execute(
-        "SELECT id, nome, icone, cor FROM categorias WHERE usuario_id = ? ORDER BY nome",
+        f"SELECT id, nome, icone, cor, {chave} FROM categorias WHERE usuario_id = ? ORDER BY nome",
         (usuario_id,),
     )
     linhas = cursor.fetchall()
     conexao.close()
-    return [{"id": l[0], "nome": l[1], "icone": l[2], "cor": l[3]} for l in linhas]
+    return [{"id": l[0], "nome": l[1], "icone": l[2], "cor": l[3], "padrao": l[4] is not None} for l in linhas]
+
+
+# ------------------------------------------------------------------
+#  E2 (F1 À Vista, 25/11/2026): categorias padrão das supercontas (D03/D04)
+#
+#  "Cartão de crédito" (modalidade crédito) e "Compras à vista" (modalidade à
+#  vista) são categorias comuns do usuário marcadas por `categorias.chave`
+#  (schema v13). Regras:
+#    * reaproveitamento: uma categoria existente com o nome (ignorando
+#      maiúsculas e espaços) é marcada, mantendo id, ícone e cor; havendo mais
+#      de uma, a de menor id (as outras seguem como categorias comuns);
+#    * criação: só quando falta e uma superconta da modalidade precisa dela
+#      (no cadastro, a "Cartão de crédito" do catálogo já nasce marcada);
+#    * atribuição: a superconta recebe a categoria da sua modalidade;
+#    * proteção: nome, ícone, cor e exclusão (editar_categoria/excluir_categoria
+#      recusam); os nomes são reservados (criar/renomear recusam);
+#    * fora do limite de 30 categorias personalizáveis.
+#  A proteção fica no código (não há bloqueio no banco): excluir_usuario apaga
+#  as categorias do usuário, inclusive as padrão.
+# ------------------------------------------------------------------
+CATEGORIAS_PADRAO = {
+    # chave: (nome, ícone, cor). A cor é a preferida; se outra categoria do usuário já a usa, vale a
+    # primeira livre da paleta (sem cor livre, fica sem cor gravada e os gráficos atribuem uma).
+    "cartao_credito": ("Cartão de crédito", "\U0001F4B3", "#A990D8"),  # 💳, as do catálogo pré-criado
+    "compras_avista": ("Compras à vista", "\U0001F4B5", "#1976D2"),    # 💵
+}
+CATEGORIA_DA_MODALIDADE = {"credito": "cartao_credito", "avista": "compras_avista"}
+MENSAGEM_CATEGORIA_PROTEGIDA = ("“{nome}” é uma categoria padrão das supercontas e não pode ser editada "
+                                "nem excluída.")
+MENSAGEM_NOME_RESERVADO = "“{nome}” é o nome de uma categoria padrão das supercontas. Escolha outro nome."
+
+
+class CategoriaProtegidaError(ValueError):
+    """Edição ou exclusão de uma categoria padrão das supercontas (E2, D03)."""
+
+    def __init__(self, nome):
+        super().__init__(MENSAGEM_CATEGORIA_PROTEGIDA.format(nome=nome))
+
+
+class NomeReservadoError(ValueError):
+    """Criar ou renomear uma categoria com o nome de uma categoria padrão (E2, D03)."""
+
+    def __init__(self, nome):
+        super().__init__(MENSAGEM_NOME_RESERVADO.format(nome=nome))
+
+
+def _nome_de_categoria_normalizado(nome):
+    """Comparação de nomes das categorias padrão: ignora maiúsculas e espaços extras (não acentos)."""
+    return " ".join(str(nome or "").split()).casefold()
+
+
+NOMES_RESERVADOS = {_nome_de_categoria_normalizado(nome): nome for nome, _, _ in CATEGORIAS_PADRAO.values()}
+
+
+def _recusar_nome_reservado(nome, nome_atual=None):
+    """Recusa um nome reservado. `nome_atual`: na edição, manter o próprio nome (uma categoria comum
+    legada que já tinha um desses nomes, quando outra foi a escolhida) não é recusado."""
+    normalizado = _nome_de_categoria_normalizado(nome)
+    if normalizado in NOMES_RESERVADOS and normalizado != _nome_de_categoria_normalizado(nome_atual):
+        raise NomeReservadoError(NOMES_RESERVADOS[normalizado])
+
+
+def _categoria_padrao_no_cursor(cursor, usuario_id, chave, criar):
+    """(id, o que foi feito) da categoria padrão `chave` do usuário: a já marcada ("existente"); senão a
+    existente com o nome, marcada agora ("marcada"); senão, com `criar`, uma nova ("criada"). Sem `criar`
+    e sem nenhuma das duas, (None, None). Só grava o necessário."""
+    linha = cursor.execute("SELECT id FROM categorias WHERE usuario_id = ? AND chave = ?",
+                           (usuario_id, chave)).fetchone()
+    if linha:
+        return linha[0], "existente"
+    nome, icone, cor = CATEGORIAS_PADRAO[chave]
+    alvo = _nome_de_categoria_normalizado(nome)
+    for categoria_id, nome_existente in cursor.execute(
+            "SELECT id, nome FROM categorias WHERE usuario_id = ? AND chave IS NULL ORDER BY id",
+            (usuario_id,)).fetchall():
+        if _nome_de_categoria_normalizado(nome_existente) == alvo:
+            cursor.execute("UPDATE categorias SET chave = ? WHERE id = ?", (chave, categoria_id))
+            return categoria_id, "marcada"
+    if not criar:
+        return None, None
+    if cursor.execute("SELECT 1 FROM categorias WHERE usuario_id = ? AND upper(cor) = upper(?)",
+                      (usuario_id, cor)).fetchone():
+        cor = _proxima_cor_disponivel(cursor, usuario_id)
+    cursor.execute("INSERT INTO categorias (usuario_id, nome, icone, cor, chave) VALUES (?, ?, ?, ?, ?)",
+                   (usuario_id, nome, icone, cor, chave))
+    return cursor.lastrowid, "criada"
+
+
+def categoria_da_modalidade_no_cursor(cursor, usuario_id, modalidade):
+    """Id da categoria padrão da modalidade ('credito' ou 'avista'), criando-a se faltar. Para quem
+    cria uma superconta, na transação dela."""
+    return _categoria_padrao_no_cursor(cursor, usuario_id, CATEGORIA_DA_MODALIDADE[modalidade], criar=True)[0]
+
+
+def _garantir_categorias_padrao_no_cursor(cursor, usuario_id):
+    """Marca/cria as categorias padrão do usuário e atribui a de cada modalidade às supercontas dele.
+    Idempotente: na segunda vez não grava nada. Devolve o que mudou."""
+    mudancas = {"marcadas": 0, "criadas": 0, "supercontas": 0}
+    tem_supercontas = _tabela_existe(cursor, TABELA_F1_SUPERCONTAS)
+    for modalidade, chave in CATEGORIA_DA_MODALIDADE.items():
+        precisa = tem_supercontas and cursor.execute(
+            "SELECT 1 FROM f1_supercontas WHERE usuario_id = ? AND modalidade = ? LIMIT 1",
+            (usuario_id, modalidade)).fetchone() is not None
+        categoria_id, feito = _categoria_padrao_no_cursor(cursor, usuario_id, chave, criar=precisa)
+        if feito in ("marcada", "criada"):
+            mudancas[feito + "s"] += 1
+        if precisa:
+            cursor.execute("UPDATE f1_supercontas SET categoria_id = ? WHERE usuario_id = ? AND modalidade = ? "
+                           "AND categoria_id IS NOT ?", (categoria_id, usuario_id, modalidade, categoria_id))
+            mudancas["supercontas"] += cursor.rowcount
+    return mudancas
+
+
+def garantir_categorias_padrao(caminho_banco=None):
+    """
+    E2 (D03/D04): rotina idempotente das categorias padrão, para todos os usuários, chamada na
+    inicialização do app logo depois de `preparar_banco()` (exige o schema v13). Numa transação só
+    (BEGIN IMMEDIATE; qualquer falha desfaz tudo). Quando não há nada a fazer, nenhuma linha é
+    gravada e o arquivo do banco não muda. Devolve {"marcadas", "criadas", "supercontas"}.
+    """
+    conexao = sqlite3.connect(caminho_banco or NOME_DO_BANCO)
+    conexao.isolation_level = None
+    conexao.execute("PRAGMA foreign_keys = ON;")
+    cursor = conexao.cursor()
+    try:
+        if not _coluna_existe(cursor, "categorias", "chave"):
+            raise RuntimeError("as categorias padrão exigem o schema v13 (rode preparar_banco antes)")
+        total = {"marcadas": 0, "criadas": 0, "supercontas": 0}
+        cursor.execute("BEGIN IMMEDIATE;")
+        try:
+            for (usuario_id,) in cursor.execute("SELECT id FROM usuarios ORDER BY id").fetchall():
+                for chave_total, valor in _garantir_categorias_padrao_no_cursor(cursor, usuario_id).items():
+                    total[chave_total] += valor
+            cursor.execute("COMMIT;")
+        except BaseException:
+            cursor.execute("ROLLBACK;")
+            raise
+    finally:
+        conexao.close()
+    return total
+
+
+def contar_categorias_personalizaveis(usuario_id):
+    """Categorias que contam no limite de 30 (5.11): todas, menos as padrão das supercontas (D03)."""
+    conexao = conectar()
+    try:
+        cursor = conexao.cursor()
+        return _contar_personalizaveis(cursor, usuario_id)
+    finally:
+        conexao.close()
+
+
+def _contar_personalizaveis(cursor, usuario_id):
+    filtro = " AND chave IS NULL" if _coluna_existe(cursor, "categorias", "chave") else ""
+    return cursor.execute(f"SELECT COUNT(*) FROM categorias WHERE usuario_id = ?{filtro}", (usuario_id,)).fetchone()[0]
 
 
 def _ajustar_dia(ano, mes, dia):
@@ -7030,6 +7196,14 @@ def _alterar_frequencia_serie_611(conta_id, nova_frequencia, data_termino=None):
     }
 
 
+def _categoria_do_usuario(cursor, usuario_id, categoria_id):
+    """(nome, é padrão) da categoria, se pertencer ao usuário; senão None."""
+    chave = "chave IS NOT NULL" if _coluna_existe(cursor, "categorias", "chave") else "0"
+    linha = cursor.execute(f"SELECT nome, {chave} FROM categorias WHERE id = ? AND usuario_id = ?",
+                           (categoria_id, usuario_id)).fetchone()
+    return None if linha is None else (linha[0], bool(linha[1]))
+
+
 def editar_categoria(usuario_id, categoria_id, nome=None, icone=None, cor=None):
     """
     Atualiza nome/ícone/cor de uma categoria (RF18/5.13). Isolamento
@@ -7050,6 +7224,11 @@ def editar_categoria(usuario_id, categoria_id, nome=None, icone=None, cor=None):
 
     Operação transacional. Retorna True quando a alteração é aplicada
     (inclusive quando nenhum campo foi informado).
+
+    E2 (D03): uma categoria padrão das supercontas não é alterada
+    (`CategoriaProtegidaError`, mesmo sem campos), e nenhuma categoria pode
+    passar a ter o nome de uma delas (`NomeReservadoError`; manter o próprio
+    nome é permitido).
     """
     if nome is not None:
         validar_limite("nome_categoria", nome, LIMITE_NOME_CATEGORIA)
@@ -7060,12 +7239,14 @@ def editar_categoria(usuario_id, categoria_id, nome=None, icone=None, cor=None):
     conexao.execute("PRAGMA foreign_keys = ON;")
     cursor = conexao.cursor()
     try:
-        cursor.execute(
-            "SELECT id FROM categorias WHERE id = ? AND usuario_id = ?",
-            (categoria_id, usuario_id),
-        )
-        if cursor.fetchone() is None:
+        linha = _categoria_do_usuario(cursor, usuario_id, categoria_id)
+        if linha is None:
             return False
+        nome_atual, protegida = linha
+        if protegida:
+            raise CategoriaProtegidaError(nome_atual)
+        if nome is not None:
+            _recusar_nome_reservado(nome, nome_atual)
 
         if cor is not None:
             cursor.execute(
@@ -7111,18 +7292,21 @@ def excluir_categoria(usuario_id, categoria_id):
     Isolamento entre usuários: só exclui se `categoria_id` pertencer a
     `usuario_id` -- retorna False caso contrário. Operação transacional.
     Retorna True quando a exclusão é aplicada.
+
+    E2 (D03): uma categoria padrão das supercontas não é excluída
+    (`CategoriaProtegidaError`). A exclusão da conta do usuário não passa
+    por aqui e apaga todas as categorias dele, inclusive as padrão.
     """
     conexao = sqlite3.connect(NOME_DO_BANCO)
     conexao.isolation_level = None  # controle explícito de transação (BEGIN/COMMIT/ROLLBACK)
     conexao.execute("PRAGMA foreign_keys = ON;")
     cursor = conexao.cursor()
     try:
-        cursor.execute(
-            "SELECT id FROM categorias WHERE id = ? AND usuario_id = ?",
-            (categoria_id, usuario_id),
-        )
-        if cursor.fetchone() is None:
+        linha = _categoria_do_usuario(cursor, usuario_id, categoria_id)
+        if linha is None:
             return False
+        if linha[1]:
+            raise CategoriaProtegidaError(linha[0])
 
         try:
             cursor.execute("BEGIN;")

@@ -249,8 +249,9 @@ class Auditoria:
         comp = self.r.choice(COMPETENCIAS[:6])
         dia = self.r.choice([1, 10, 20, 28, 29, 30, 31])
         dia_real = min(dia, 28 if comp.endswith("-02") else 30 if comp[5:] in ("04", "06", "09", "11") else 31)
+        self.r.choice(self.cats + [None])  # E2: sorteio mantido (mesmas sequências); a categoria é a da modalidade
         sc = supercontas.criar_superconta(self.u, f"Cartão {len(self.supercontas) + 1}", self.valor(),
-                                          f"{comp}-{dia_real:02d}", self.r.choice(self.cats + [None]))
+                                          f"{comp}-{dia_real:02d}")
         self.supercontas.append(sc)
         return f"criar_superconta {sc} {comp} dia {dia_real}"
 
@@ -352,7 +353,8 @@ class Auditoria:
         dia = self.r.choice([None, 5, 15, 28])
         venc = None if dia is None else f"{comp}-{dia:02d}"
         info = supercontas.obter_superconta(sc)
-        supercontas.editar_superconta(sc, comp, info["nome"], self.r.choice(self.cats + [None]), info["descricao"],
+        self.r.choice(self.cats + [None])  # E2: sorteio mantido (mesmas sequências); a categoria não se edita
+        supercontas.editar_superconta(sc, comp, info["nome"], descricao=info["descricao"],
                                       total=self.r.choice([None, self.valor()]), data_vencimento=venc)
         return f"editar_superconta {sc} {comp} venc={venc}"
 

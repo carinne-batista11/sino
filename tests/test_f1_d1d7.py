@@ -424,7 +424,7 @@ class TestD7Graficos(Dados):
 
     def test_categoria_real_e_da_superconta(self):
         cartao = self.cat["Cartão de crédito"]
-        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", cartao)
+        self.assertEqual(supercontas.obter_superconta(self.nubank)["categoria_id"], cartao)  # E2: automática
         supercontas.detalhar_compra(self.nubank, "Farmácia", 100.0, "unica", "2026-09", categoria_id=self.cat["Saúde"])
         supercontas.detalhar_compra(self.nubank, "Feira", 50.0, "unica", "2026-09")      # herda
         self.assertEqual(self.grafico(), {(self.cat["Saúde"], "Saúde"): 100.0, (cartao, "Cartão de crédito"): 700.0})
@@ -435,14 +435,15 @@ class TestD7Graficos(Dados):
         outra = supercontas.criar_superconta(self.usuario, "Inter", 300.0, "2026-09-10")
         supercontas.detalhar_compra(outra, "Farmácia", 100.0, "unica", "2026-09", categoria_id=self.cat["Saúde"])
         g = self.grafico()
-        self.assertEqual(g, {(None, "Sem categoria"): 1070.0, (self.cat["Saúde"], "Saúde"): 100.0})
+        # E2 (D03): as supercontas têm a "Cartão de crédito"; em "Sem categoria" sobra só a conta comum.
+        self.assertEqual(g, {(None, "Sem categoria"): 70.0, (self.cat["Saúde"], "Saúde"): 100.0,
+                             (self.cat["Cartão de crédito"], "Cartão de crédito"): 1000.0})
         self.assertFalse(any(str(chave).startswith("f1-superconta") for chave, _ in g))
         self.assertEqual(round(sum(g.values()), 2), db.totais_por_mes(self.usuario, "2026-09", "2026-09")["2026-09"])
 
     def test_mesma_categoria_de_duas_supercontas_um_segmento(self):
         cartao = self.cat["Cartão de crédito"]
-        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", cartao)
-        supercontas.criar_superconta(self.usuario, "Inter", 300.0, "2026-09-10", cartao)
+        supercontas.criar_superconta(self.usuario, "Inter", 300.0, "2026-09-10")  # E2: as duas com a "Cartão"
         self.assertEqual(self.grafico(), {(cartao, "Cartão de crédito"): 1100.0})
 
     def test_nao_detalhado_zero_nao_vira_fatia(self):

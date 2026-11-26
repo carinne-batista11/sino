@@ -274,8 +274,7 @@ class TestProtecoes(TesteModos):
         self.adicionar("Internet", 100.0, "mensal")
         self.assertEqual(comuns(), antes)
 
-    def test_grafico_e_totais(self):  # teste 17
-        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", self.cat["Cartão de crédito"])
+    def test_grafico_e_totais(self):  # teste 17 (E2: a "Cartão de crédito" já vem da criação)
         self.adicionar("Presente", 200.0, categoria="Lazer")
         self.detalhar("Remédio", 100.0, categoria="Saúde")
         gastos = {g["nome"]: g["total"] for g in db.gastos_por_categoria(self.usuario, "2026-09-01", "2026-09-30")}

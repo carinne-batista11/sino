@@ -421,12 +421,16 @@ class TestExclusaoEIntegridade(TesteSupercontas):
             self.assertEqual(self.consultar(f"SELECT COUNT(*) FROM {tabela}")[0][0], 0, tabela)
 
     def test_excluir_categoria(self):
-        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", self.cat["Moradia"])
+        # E2 (D03): a superconta só tem a categoria da modalidade; uma superconta legada com outra categoria
+        # (gravada direto, como antes da E2) fica sem ela, e a rotina das categorias padrão a corrige.
+        self.executar("UPDATE f1_supercontas SET categoria_id = ? WHERE id = ?", (self.cat["Moradia"], self.nubank))
         conta = self.lancar("Mercado", 400.0, categoria="Moradia")
         db.excluir_categoria(self.usuario, self.cat["Moradia"])
         self.assertIsNone(self.conta(conta)["categoria_id"])
         self.assertIsNone(supercontas.obter_superconta(self.nubank)["categoria_id"])
         self.assertEqual(self.valores(), (800.0, 400.0, 400.0))
+        db.garantir_categorias_padrao()
+        self.assertEqual(supercontas.obter_superconta(self.nubank)["categoria_id"], self.cat["Cartão de crédito"])
 
     def test_integridade_e_schema_oficial(self):
         self.lancar("Geladeira", 600.0, "parcelada", "2026-10", parcelas=3)
@@ -690,7 +694,8 @@ class TestEdicaoDaSuperconta(TesteSupercontas):
         self.pagar_parcial("2026-11", 10.0)
 
     def test_nome_categoria_e_descricao_em_todas_as_competencias(self):
-        supercontas.editar_superconta(self.nubank, "2026-12", "Nubank", self.cat["Cartão de crédito"], "Cartão")
+        # E2 (D03): a categoria não se edita; continua a da modalidade.
+        supercontas.editar_superconta(self.nubank, "2026-12", "Nubank", descricao="Cartão")
         sc = supercontas.obter_superconta(self.nubank)
         self.assertEqual((sc["nome"], sc["categoria_id"], sc["descricao"]), ("Nubank", self.cat["Cartão de crédito"], "Cartão"))
         self.assertEqual({self.fatura(c)["nome"] for c in self.competencias()}, {"Nubank"})

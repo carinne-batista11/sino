@@ -24,6 +24,9 @@ import pagamentos
 import supercontas
 
 SEM_CATEGORIA = "Sem categoria"  # D7: o não detalhado de superconta sem categoria
+# E2 (D03, 25/11/2026): toda superconta em crédito tem a "Cartão de crédito"; o que ia para "Sem categoria"
+# pela superconta sem categoria (D7) passa a ir para ela.
+CARTAO = "Cartão de crédito"
 
 
 class TesteConsultas(TesteSupercontas):
@@ -83,25 +86,25 @@ class TestSemContagemDupla(TesteConsultas):
             "Moradia": 1200.0,       # Aluguel + parcela da geladeira
             "Assinaturas": 40.0,
             "Saúde": 100.0,       # Farmácia (Inter)
-            SEM_CATEGORIA: 230.0,   # D7: Nubank (estimativa: só a despesa não detalhada, 30) + Inter (200)
+            CARTAO: 230.0,   # E2: Nubank (estimativa: só a despesa não detalhada, 30) + Inter (200)
         })
 
 
 class TestGraficoEMarcas(TesteConsultas):
-    def test_descendente_sem_categoria_vai_para_sem_categoria(self):
+    def test_descendente_sem_categoria_vai_para_a_categoria_da_modalidade(self):  # E2: era "Sem categoria"
         self.lancar("Avulso", 300.0)
-        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
+        self.assertEqual(self.grafico(), {CARTAO: 800.0})
 
     def test_exemplo_da_especificacao(self):
         self.lancar("Mercado", 400.0, categoria="Moradia")
         self.lancar("Roupas", 200.0, categoria="Beleza")
-        self.assertEqual(self.grafico(), {"Moradia": 400.0, "Beleza": 200.0, SEM_CATEGORIA: 200.0})
+        self.assertEqual(self.grafico(), {"Moradia": 400.0, "Beleza": 200.0, CARTAO: 200.0})  # E2
         self.assertEqual(self.conferir_sem_contagem_dupla(), 800.0)
 
     def test_despesa_nao_detalhada_entra_no_nome_da_superconta(self):
         self.lancar("Mercado", 400.0, categoria="Moradia")
         self.lancar("Compra não detalhada", 100.0, nao_detalhado=True)
-        self.assertEqual(self.grafico(), {"Moradia": 400.0, SEM_CATEGORIA: 400.0})
+        self.assertEqual(self.grafico(), {"Moradia": 400.0, CARTAO: 400.0})  # E2
         self.conferir_sem_contagem_dupla()
 
     def test_inicio_marca_a_fatura(self):
@@ -129,7 +132,8 @@ class TestCategoriaDaSuperconta(TesteConsultas):
 
     def setUp(self):
         super().setUp()
-        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", self.cat["Cartão de crédito"])
+        # E2 (D03): a "Cartão de crédito" é atribuída na criação (antes, por Editar superconta).
+        self.assertEqual(supercontas.obter_superconta(self.nubank)["categoria_id"], self.cat["Cartão de crédito"])
 
     def test_exemplo_da_autora(self):
         self.lancar("Mercado", 400.0, categoria="Moradia")
@@ -172,11 +176,13 @@ class TestCategoriaDaSuperconta(TesteConsultas):
                          (None, self.cat["Cartão de crédito"], True))
 
     def test_heranca_acompanha_a_categoria_atual_da_superconta(self):
+        # E2 (D03): a categoria não se edita mais pela tela; a herança continua dinâmica (lida na hora) e a
+        # rotina das categorias padrão devolve a superconta à categoria da modalidade.
         self.lancar("Feira", 150.0)
-        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", self.cat["Moradia"])
+        self.executar("UPDATE f1_supercontas SET categoria_id = ? WHERE id = ?", (self.cat["Moradia"], self.nubank))
         self.assertEqual(self.grafico(), {"Moradia": 800.0})
-        supercontas.editar_superconta(self.nubank, "2026-09", "Cartão do Nubank", None)
-        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
+        self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 0, "criadas": 0, "supercontas": 1})
+        self.assertEqual(self.grafico(), {CARTAO: 800.0})
 
     def test_heranca_vale_para_recorrente_e_parcelada(self):
         self.lancar("Assinaturas", 40.0, "mensal", "2026-09")
@@ -189,10 +195,11 @@ class TestCategoriaDaSuperconta(TesteConsultas):
         l = supercontas.obter_fatura(self.nubank, "2026-09")["lancamentos"][0]
         self.assertEqual((l["categoria_efetiva_id"], l["categoria_herdada"]), (self.cat["Estudos"], False))
 
-    def test_categoria_da_superconta_excluida_compra_volta_a_sem_categoria(self):
+    def test_categoria_da_superconta_nao_pode_ser_excluida(self):  # E2 (D03): antes a compra ia a "Sem categoria"
         self.lancar("Feira", 150.0)
-        db.excluir_categoria(self.usuario, self.cat["Cartão de crédito"])
-        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
+        with self.assertRaises(db.CategoriaProtegidaError):
+            db.excluir_categoria(self.usuario, self.cat["Cartão de crédito"])
+        self.assertEqual(self.grafico(), {CARTAO: 800.0})
 
     def test_contas_comuns_sem_categoria_nao_herdam_nada(self):
         db.criar_conta_unica(self.usuario, "Avulsa", 70.0, "2026-09-05")
@@ -216,19 +223,23 @@ class TestCategoriaDaSuperconta(TesteConsultas):
         self.lancar("Show", 150.0, "unica", "2026-11", categoria="Lazer")
         self.assertEqual(self.grafico("2026-11"), {"Lazer": 150.0})
 
-    def test_categoria_excluida_vai_para_sem_categoria(self):
-        db.excluir_categoria(self.usuario, self.cat["Cartão de crédito"])
-        self.assertEqual(self.grafico(), {SEM_CATEGORIA: 800.0})
+    def test_categoria_da_modalidade_nao_vai_para_sem_categoria(self):  # E2 (D03): a exclusão é recusada
+        with self.assertRaises(db.CategoriaProtegidaError):
+            db.excluir_categoria(self.usuario, self.cat["Cartão de crédito"])
+        self.assertEqual(self.grafico(), {CARTAO: 800.0})
         item = [i for i in db.gastos_por_categoria(self.usuario, *self.periodo("2026-09"))][0]
-        self.assertEqual((item["categoria_id"], item["nome"]), (None, SEM_CATEGORIA))  # D7: item único "Sem categoria"
+        self.assertEqual((item["categoria_id"], item["nome"]), (self.cat["Cartão de crédito"], CARTAO))
 
     def test_criar_com_categoria_e_editar(self):
-        inter = supercontas.criar_superconta(self.usuario, "Inter", 300.0, "2026-09-10", self.cat["Cartão de crédito"])
+        # E2 (D03): a categoria vem da modalidade na criação e Editar superconta não a muda.
+        inter = supercontas.criar_superconta(self.usuario, "Inter", 300.0, "2026-09-10")
         self.assertEqual(self.grafico(), {"Cartão de crédito": 1100.0})
-        supercontas.editar_superconta(inter, "2026-09", "Inter PJ", None)
+        supercontas.editar_superconta(inter, "2026-09", "Inter PJ")
         self.assertEqual(sorted(c["nome"] for c in db.listar_contas(self.usuario, "2026-09")),
                          ["Cartão do Nubank", "Inter PJ"])
-        self.assertEqual(self.grafico(), {"Cartão de crédito": 800.0, SEM_CATEGORIA: 300.0})
+        self.assertEqual(self.grafico(), {"Cartão de crédito": 1100.0})
+        with self.assertRaises(TypeError):  # não há mais parâmetro de categoria
+            supercontas.editar_superconta(inter, "2026-09", "Inter PJ", self.cat["Moradia"])
 
 
 # ======================================================================
