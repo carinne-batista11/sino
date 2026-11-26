@@ -4159,7 +4159,7 @@ CATEGORIAS_PRE_CRIADAS = [
 ]
 
 # RF18/5.13: "paleta de até 30 cores... valores exatos não são fixados nesta
-# ERS como decisão definitiva". 30 posições FIXAS, em progressão de matiz
+# ERS como decisão definitiva". Posições FIXAS (30 até a E2 da F1 À Vista; hoje 32), em progressão de matiz
 # (azuis -> índigos -> violetas/roxos -> rosas -> vermelhos/corais -> laranjas
 # -> amarelos -> verdes -> turquesas -> ciano) -- revisão visual da usuária
 # pós-Bloco 1. A ORDEM É A FONTE DE VERDADE da apresentação visual: o
@@ -4168,19 +4168,28 @@ CATEGORIAS_PRE_CRIADAS = [
 # categoria volta a aparecer exatamente nesta mesma posição, nunca no
 # início/fim da lista renderizada. As 16 cores de CORES_CATEGORIAS_PRE_CRIADAS
 # (abaixo) são um subconjunto desta lista -- existe uma única paleta oficial
-# de 30 cores, e as categorias pré-criadas usam 16 delas.
+# (32 cores desde a E2 da F1 À Vista), e as categorias pré-criadas usam 16 delas.
+#
+# F1 À Vista, E2 (ressalva 1, alternativa C aprovada em 26/11/2026): 32 cores.
+# As 30 anteriores ficam (mesmos valores e mesma ordem entre si) e entram duas
+# novas, cada uma na sua faixa de matiz: fúcsia #E040FB (depois do lilás) e
+# marrom #795548 (entre os laranjas). Motivo: as duas categorias padrão das
+# supercontas usam cor da paleta e não contam no limite de 30 personalizáveis
+# -- com 30 + 2 categorias e cores distintas, a paleta precisa de 32.
 PALETA_CORES_CATEGORIAS = [
     "#64B5F6", "#1976D2", "#0277BD", "#3F51B5", "#5C6BC0",
-    "#A990D8", "#7E57C2", "#8E24AA", "#CE93D8", "#C2185B",
-    "#EC407A", "#F48FB1", "#E53935", "#EF5350", "#F3756A",
-    "#EF9A9A", "#FF7043", "#FFAB91", "#F57C00", "#FFA000",
-    "#FFD54F", "#FBC02D", "#AFB42B", "#96E199", "#43A047",
-    "#00897B", "#80CBC4", "#77E3D3", "#0097A7", "#00ACC1",
+    "#A990D8", "#7E57C2", "#8E24AA", "#CE93D8", "#E040FB",
+    "#C2185B", "#EC407A", "#F48FB1", "#E53935", "#EF5350",
+    "#F3756A", "#EF9A9A", "#FF7043", "#FFAB91", "#F57C00",
+    "#795548", "#FFA000", "#FFD54F", "#FBC02D", "#AFB42B",
+    "#96E199", "#43A047", "#00897B", "#80CBC4", "#77E3D3",
+    "#0097A7", "#00ACC1",
 ]
+CORES_NOVAS_DA_PALETA_E2 = ("#E040FB", "#795548")
 
 # Cor de cada uma das 16 categorias pré-criadas (5.11/5.13), definida
 # EXPLICITAMENTE por categoria -- mesma ordem de CATEGORIAS_PRE_CRIADAS.
-# Cada valor aqui é uma das 30 cores de PALETA_CORES_CATEGORIAS (não uma cor
+# Cada valor aqui é uma das cores de PALETA_CORES_CATEGORIAS (não uma cor
 # externa), mas a ASSOCIAÇÃO categoria->cor é deliberadamente desacoplada da
 # posição de cada HEX na paleta (que existe só para a ordem visual do
 # seletor). Reordenar a paleta acima nunca muda estas associações nem afeta
@@ -4232,7 +4241,7 @@ def cores_de_exibicao(categorias):
     exibição (nada é gravado), uma cor da paleta que nenhuma categoria do
     usuário usa -- na ordem da paleta, distribuídas por ordem de id. Assim a
     cor é estável entre períodos e nunca é o cinza reservado. Pelo limite
-    de 30 categorias sempre há cor livre; se um banco legado passar do
+    de 30 personalizáveis + 2 padrão (32 cores) sempre há cor livre; se um banco legado passar do
     limite, a paleta é reaproveitada em ciclo (a legenda desambigua pelo nome).
     """
     usadas = {c["cor"].upper() for c in categorias if c.get("cor")}

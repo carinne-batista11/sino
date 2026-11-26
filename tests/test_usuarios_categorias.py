@@ -77,9 +77,9 @@ class TestCategorias(TesteComBancoTemporario):
         self.assertTrue(set(cores) <= set(db.PALETA_CORES_CATEGORIAS))
         self.assertEqual(db.inicializar_categorias_padrao(self.usuario_id), [])
 
-    def test_paleta_oficial_tem_30_cores_distintas(self):
-        self.assertEqual(len(db.PALETA_CORES_CATEGORIAS), 30)
-        self.assertEqual(len(set(db.PALETA_CORES_CATEGORIAS)), 30)
+    def test_paleta_oficial_tem_32_cores_distintas(self):  # F1 À Vista, E2: eram 30
+        self.assertEqual(len(db.PALETA_CORES_CATEGORIAS), 32)
+        self.assertEqual(len(set(db.PALETA_CORES_CATEGORIAS)), 32)
 
     def test_limite_de_30_categorias(self):
         for indice in range(db.LIMITE_CATEGORIAS_POR_USUARIO):

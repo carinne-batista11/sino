@@ -49,7 +49,7 @@ PALETAS = {
         "texto_card_total": "white",
         # Inicial de categoria sem emoji (tela Categorias): o texto escolhido
         # entre este e texto_sobre_cor_categoria é o de maior contraste com a
-        # cor da categoria (>= 4,6:1 nas 30 cores da paleta oficial).
+        # cor da categoria (>= 4,6:1 nas 32 cores da paleta oficial).
         "texto_escuro_sobre_cor_categoria": "#000000",
         "texto_secundario_card_total": "#888780",
 

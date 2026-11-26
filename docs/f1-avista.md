@@ -140,12 +140,14 @@ iguais em todos os meses. Segunda inicialização sem gravação. SHA `9250228d�
 
 ### Ressalvas da E2
 
-1. **Paleta e limite (decisão pendente):** a paleta tem 30 cores e a cor é única entre as categorias do usuário.
-   Como a "Cartão de crédito" (e a "Compras à vista", quando existir) ocupa uma cor da paleta e não conta no
-   limite, a 30ª categoria personalizável (a 29ª, quando a "Compras à vista" também existir) não encontra cor
-   livre: a interface abre o formulário, mas recusa ao salvar com a mensagem de cor em uso. Pela camada de dados, com uma cor fora da paleta, as 30 são aceitas. Alternativas
-   para decidir: (a) as cores das padrão não bloqueiam a paleta (pode haver duas fatias da mesma cor);
-   (b) cores das padrão fora da paleta; (c) ampliar a paleta. Nada foi decidido nesta etapa.
+1. **Paleta e limite — resolvida em 26/11/2026 (alternativa C aprovada):** a paleta passou de 30 para 32
+   cores. As 30 anteriores ficam, com os mesmos valores e a mesma ordem entre si; entram fúcsia `#E040FB`
+   (depois do lilás) e marrom `#795548` (entre os laranjas), escolhidas pela distância perceptual às demais e
+   ao cinza de "Sem categoria" e pelo contraste do texto (6,3:1 e 6,55:1). O limite continua 30
+   personalizáveis, sem as 2 padrão; as cores continuam distintas por usuário; cores e vínculos existentes não
+   mudam (nada é gravado no banco). Antes, a 30ª personalizável não tinha cor livre (a tela recusava com "cor
+   em uso"); agora as 30 + 2 recebem cores distintas da paleta. As novas cores podem ser revistas na sua
+   conferência visual. As categorias padrão continuam protegidas.
 2. **Nova conta aberta pelo "+" de uma categoria:** a opção Superconta continua visível (a superconta ignora a
    categoria pré-selecionada e recebe a "Cartão de crédito"). Esconder a opção fica para o novo fluxo da E5.
 3. **Conferência visual** da tela Categorias (cadeado) e dos formulários sem seletor: feita por testes de

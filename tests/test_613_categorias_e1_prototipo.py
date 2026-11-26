@@ -57,7 +57,7 @@ class TestCatalogo(unittest.TestCase):
         self.assertNotIn(db.COR_RESERVADA_SEM_CATEGORIA, cores)
         self.assertLessEqual(len(db.CATEGORIAS_PRE_CRIADAS), db.LIMITE_CATEGORIAS_POR_USUARIO)
         self.assertEqual(db.LIMITE_CATEGORIAS_POR_USUARIO, 30)
-        self.assertEqual(len(db.PALETA_CORES_CATEGORIAS), 30)
+        self.assertEqual(len(db.PALETA_CORES_CATEGORIAS), 32)  # F1 À Vista, E2: 30 + 2 (padrão das supercontas)
         for nome, _ in db.CATEGORIAS_PRE_CRIADAS:
             self.assertLessEqual(len(nome), db.LIMITE_NOME_CATEGORIA)
 
@@ -158,14 +158,18 @@ class TestPersonalizadasELimite(TesteComBancoTemporario):
         self.uid = self.criar_usuario()
         db.inicializar_categorias_padrao(self.uid)
 
-    def test_cabem_14_personalizadas_ate_o_limite_de_30(self):
-        for i in range(14):
+    def test_cabem_15_personalizadas_ate_o_limite_de_30(self):
+        # F1 À Vista, E2: a "Cartão de crédito" é padrão das supercontas e não conta no limite (eram 14);
+        # com a paleta de 32, a 30ª personalizável ainda tem cor automática.
+        for i in range(15):
             db.criar_categoria(self.uid, f"Minha {i}")
         categorias = db.listar_categorias(self.uid)
-        self.assertEqual(len(categorias), 30)
-        self.assertEqual(len({c["cor"] for c in categorias}), 30)    # cor automática nunca repete
-        with self.assertRaises(ValueError):
+        self.assertEqual(len(categorias), 31)
+        self.assertEqual(db.contar_categorias_personalizaveis(self.uid), 30)
+        self.assertEqual(len({c["cor"] for c in categorias}), 31)    # cor automática nunca repete
+        with self.assertRaises(ValueError) as recusa:
             db.criar_categoria(self.uid, "Uma a mais")
+        self.assertIn("limite de 30 categorias", str(recusa.exception))  # pelo limite, não por falta de cor
 
     def test_cor_automatica_e_a_primeira_livre_da_paleta(self):
         nova = db.criar_categoria(self.uid, "Viagens")

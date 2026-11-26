@@ -202,7 +202,7 @@ class TestEstadosLegiveis(TesteDeLegibilidade):
 
     def test_inicial_da_categoria_legivel_em_todas_as_cores_da_paleta(self):
         # A inicial (categoria sem emoji) aparece sobre a cor da categoria, que
-        # não muda com o tema: o texto precisa de 4,5:1 em cada uma das 30 cores.
+        # não muda com o tema: o texto precisa de 4,5:1 em cada uma das 32 cores.
         for cor in db.PALETA_CORES_CATEGORIAS + [None]:
             with self.subTest(cor=cor):
                 fundo = cor or CLARO["categoria_cor_padrao"]

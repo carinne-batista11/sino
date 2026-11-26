@@ -141,8 +141,10 @@ class TestCriacaoEReaproveitamento(BaseE2):
 
     def test_sem_cor_livre_a_padrao_fica_sem_cor_gravada(self):
         self.executar("DELETE FROM categorias WHERE usuario_id = ?", (self.usuario,))
+        # Banco legado com todas as cores em uso (acima do limite de hoje): gravadas direto.
         for indice, cor in enumerate(db.PALETA_CORES_CATEGORIAS):
-            db.criar_categoria(self.usuario, f"C{indice}", cor=cor)
+            self.executar("INSERT INTO categorias (usuario_id, nome, cor) VALUES (?, ?, ?)",
+                          (self.usuario, f"C{indice}", cor))
         self.superconta_avista()
         db.garantir_categorias_padrao()
         self.assertIsNone(self.categoria(self.chaves()["compras_avista"])[4])
@@ -285,22 +287,61 @@ class TestProtecao(BaseE2):
         self.assertTrue(db.excluir_categoria(self.usuario, duplicada))  # comum: pode ser excluída
 
 
+# ============================================================================ paleta (ressalva 1, alternativa C)
+class TestPaleta32(unittest.TestCase):
+    ORIGINAIS = ["#64B5F6", "#1976D2", "#0277BD", "#3F51B5", "#5C6BC0", "#A990D8", "#7E57C2", "#8E24AA", "#CE93D8",
+                 "#C2185B", "#EC407A", "#F48FB1", "#E53935", "#EF5350", "#F3756A", "#EF9A9A", "#FF7043", "#FFAB91",
+                 "#F57C00", "#FFA000", "#FFD54F", "#FBC02D", "#AFB42B", "#96E199", "#43A047", "#00897B", "#80CBC4",
+                 "#77E3D3", "#0097A7", "#00ACC1"]
+
+    def test_30_originais_preservadas_na_mesma_ordem_e_duas_novas(self):
+        paleta = db.PALETA_CORES_CATEGORIAS
+        self.assertEqual(len(paleta), 32)
+        self.assertEqual([c for c in paleta if c in self.ORIGINAIS], self.ORIGINAIS)
+        self.assertEqual([c for c in paleta if c not in self.ORIGINAIS], list(db.CORES_NOVAS_DA_PALETA_E2))
+        self.assertEqual(set(db.CORES_NOVAS_DA_PALETA_E2), {"#E040FB", "#795548"})
+        self.assertNotIn(db.COR_RESERVADA_SEM_CATEGORIA, paleta)
+        self.assertTrue(set(db.CORES_CATEGORIAS_PRE_CRIADAS) <= set(paleta))
+        self.assertTrue({cor for _, _, cor in db.CATEGORIAS_PADRAO.values()} <= set(paleta))
+
+    def test_texto_legivel_sobre_as_novas(self):
+        for cor in db.CORES_NOVAS_DA_PALETA_E2:
+            with self.subTest(cor=cor):
+                texto = main.texto_sobre_cor_de_categoria(cor, "#FFFFFF", "#000000")
+                maior, menor = sorted((main._luminancia(texto), main._luminancia(cor)), reverse=True)
+                self.assertGreaterEqual((maior + 0.05) / (menor + 0.05), 4.6)
+
+
+class TestCoresExistentesPreservadas(BaseE2):
+    def test_cores_e_vinculos_nao_mudam(self):
+        conta = db.criar_conta_unica(self.usuario, "Luz", 120.0, "2026-09-25", categoria_id=self.cat["Moradia"])
+        antes = self.tudo()
+        self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 0, "criadas": 0, "supercontas": 0})
+        self.assertEqual(self.tudo(), antes)
+        cores = {c["nome"]: c["cor"] for c in db.listar_categorias(self.usuario)}
+        self.assertEqual([cores[n] for n, _ in db.CATEGORIAS_PRE_CRIADAS], db.CORES_CATEGORIAS_PRE_CRIADAS)
+        self.assertEqual(self.consultar("SELECT categoria_id FROM contas WHERE id = ?", (conta,)), [(self.cat["Moradia"],)])
+
+
 # ============================================================================ limite de 30
 class TestLimite(BaseE2):
     def test_padrao_fora_do_limite_de_30(self):
+        """Ressalva 1 resolvida (alternativa C, 26/11): com a paleta de 32, as 30 personalizáveis + as 2 padrão
+        recebem cores automáticas, todas distintas e da paleta."""
         self.superconta_avista()
         db.garantir_categorias_padrao()  # 15 comuns do catálogo + "Cartão de crédito" + "Compras à vista"
         self.assertEqual(db.contar_categorias_personalizaveis(self.usuario), 15)
-        livres = [c for c in db.PALETA_CORES_CATEGORIAS
-                  if c not in {x["cor"] for x in db.listar_categorias(self.usuario)}]
-        extras = [f"#0000{indice:02X}" for indice in range(15)]  # cores distintas (só a gravação; ver ressalva)
         for indice in range(15):
-            db.criar_categoria(self.usuario, f"Extra {indice}", cor=(livres[indice] if indice < len(livres)
-                                                                     else extras[indice]))
+            db.criar_categoria(self.usuario, f"Extra {indice}")  # cor automática
+        categorias = db.listar_categorias(self.usuario)
         self.assertEqual(db.contar_categorias_personalizaveis(self.usuario), 30)
-        self.assertEqual(len(db.listar_categorias(self.usuario)), 32)
+        self.assertEqual(len(categorias), 32)
+        cores = [c["cor"] for c in categorias]
+        self.assertEqual(sorted(cores), sorted(db.PALETA_CORES_CATEGORIAS))  # todas distintas, a paleta inteira
         with self.assertRaises(ValueError):
             db.criar_categoria(self.usuario, "Uma a mais", cor="#000099")
+        with self.assertRaises(ValueError):
+            db.criar_categoria(self.usuario, "Uma a mais")
         self.assertEqual(db.contar_categorias_personalizaveis(self.usuario), 30)
 
     def test_contagem_sem_as_padrao(self):
@@ -425,14 +466,18 @@ class TestTelaCategorias(BaseTelas):
         self.assertEqual(len(db.listar_categorias(self.uid)), 16)
 
     def test_limite_conta_so_as_personalizaveis(self):
-        livres = [c for c in db.PALETA_CORES_CATEGORIAS
-                  if c not in {x["cor"] for x in db.listar_categorias(self.uid)}]
         for indice in range(14):  # 15 do catálogo + 14 = 29 personalizáveis (30 com a "Cartão de crédito")
-            db.criar_categoria(self.uid, f"Extra {indice}", cor=livres[indice])
+            db.criar_categoria(self.uid, f"Extra {indice}")
         self.abrir()
         self.clicar(self.com_data("nova_categoria")[0])
-        self.assertEqual(self.dialogos[-1].title.value, "Nova categoria")  # antes: "Limite atingido"
-        db.criar_categoria(self.uid, "Trigésima", cor="#0000AA")
+        dialogo = self.dialogos[-1]
+        self.assertEqual(dialogo.title.value, "Nova categoria")  # antes da E2: "Limite atingido"
+        # Ressalva 1 resolvida: a 30ª personalizável ainda tem cor livre na paleta e é gravada pela tela.
+        paleta = [c for c in percorrer(dialogo.content) if isinstance(c, ft.Container) and c.width == 28]
+        self.assertEqual(len(paleta), 2)  # 32 cores - 29 personalizáveis - "Cartão de crédito"
+        [c for c in percorrer(dialogo.content) if isinstance(c, ft.TextField)][0].value = "Trigésima"
+        next(b for b in dialogo.actions if getattr(b, "content", None) == "Salvar").on_click(None)
+        self.assertEqual(db.contar_categorias_personalizaveis(self.uid), 30)
         self.clicar(self.com_data("nova_categoria")[0])
         self.assertEqual(self.dialogos[-1].title.value, "Limite atingido")
 
