@@ -228,10 +228,12 @@ class TestObservacao10DataDaCompra(Base):
 
     def test_banco_recusa_data_futura_na_criacao(self):
         self.abrir()
+        # F1 À Vista (E4): a regra usa o relógio do app (db.date, o mesmo de obter_fatura) -- o "hoje" do teste.
+        hoje = db.date.today()
         with self.assertRaises(supercontas.DataDaCompraFuturaError):
             supercontas.adicionar_compra(self.sc, "Futura", 10.0, "unica", "2026-09",
-                                         data_compra=(date.today() + timedelta(days=1)).isoformat())
-        supercontas.adicionar_compra(self.sc, "Hoje", 10.0, "unica", "2026-09", data_compra=date.today().isoformat())
+                                         data_compra=(hoje + timedelta(days=1)).isoformat())
+        supercontas.adicionar_compra(self.sc, "Hoje", 10.0, "unica", "2026-09", data_compra=hoje.isoformat())
 
 
 class TestObservacao11EditarCompra(Base):

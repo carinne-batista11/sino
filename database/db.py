@@ -6503,16 +6503,39 @@ def marcar_conta_como_paga(conta_id, data_pagamento=None, apos_inserir=None):
     return True
 
 
+class OperacaoDaAvistaError(ValueError):
+    """F1 À Vista (E4): a fatura e as compras de uma superconta à vista são pagas pelas próprias compras --
+    o status pago não se desfaz nem tem a data editada por aqui."""
+
+    def __init__(self):
+        super().__init__("Na superconta à vista, as compras já são pagas: o pagamento não se desfaz nem se "
+                         "edita. Para corrigir, edite ou exclua a compra.")
+
+
+def _e_da_avista(cursor, conta_id):
+    """A conta é a fatura ou uma compra de superconta à vista (v13)?"""
+    if not _coluna_existe(cursor, TABELA_F1_SUPERCONTAS, "modalidade"):
+        return False
+    return cursor.execute(
+        """SELECT 1 FROM f1_supercontas s WHERE s.modalidade = 'avista' AND s.id IN (
+               SELECT superconta_id FROM f1_faturas WHERE conta_id = ?
+               UNION SELECT superconta_id FROM f1_lancamentos WHERE conta_id = ?)""",
+        (conta_id, conta_id)).fetchone() is not None
+
+
 def marcar_conta_como_pendente(conta_id):
     """
     Reverte a ocorrência para pendente e limpa `data_pagamento` (RF06/5.10).
-    Afeta somente esta ocorrência.
+    Afeta somente esta ocorrência. F1 À Vista (E4): recusado na fatura e nas
+    compras de superconta à vista (`OperacaoDaAvistaError`).
     """
     conexao = conectar()
     cursor = conexao.cursor()
     try:
+        if _e_da_avista(cursor, conta_id):
+            raise OperacaoDaAvistaError()
         _exigir_sem_pagamentos(cursor, "desmarcar", "id = ?", (conta_id,), so_ativos=True)
-    except PagamentosRegistradosError:
+    except (PagamentosRegistradosError, OperacaoDaAvistaError):
         conexao.close()
         raise
     cursor.execute(
@@ -6535,6 +6558,9 @@ def editar_data_pagamento(conta_id, nova_data):
 
     conexao = conectar()
     cursor = conexao.cursor()
+    if _e_da_avista(cursor, conta_id):  # F1 À Vista (E4): a data é a da compra (edita-se a compra)
+        conexao.close()
+        raise OperacaoDaAvistaError()
     # Pagamentos parciais: com pagamentos ativos, a data de pagamento da conta
     # não é uma segunda informação -- muda-se a data do pagamento que completou o
     # valor (o último ativo na ordem de registro) e a da conta acompanha. Valor,

@@ -210,3 +210,35 @@ encerramento; "teste D4" passa a aparecer como "Sem compras" nos meses sem fatur
 
 **Testes:** `tests/test_f1_avista_e3_permanencia.py` (28) e 5 testes atualizados para a regra nova (lista em
 `notas/RELATORIO_E3.md`).
+
+## 7. E4 — Superconta À Vista: camada de dados (26/11/2026)
+
+`database/supercontas.py` (bloco "E4") e `database/db.py`:
+- `criar_superconta_avista(usuario, nome, competência inicial, *, descricao)`: modalidade `avista`, dia técnico
+  31 (último dia do mês; só para competência e ordem, nunca exibido), categoria "Compras à vista" (criada ou
+  reaproveitada, D03). Nenhuma fatura até a primeira compra (mês "Sem compras", E3).
+- `adicionar_compra_avista(sc, competência, nome, valor, data, forma, categoria, descrição)` e
+  `editar_compra_avista(conta, ...)`: data obrigatória, dentro da competência e nunca futura (D06); forma de
+  pagamento obrigatória entre Débito, Pix e Dinheiro (D05; `FORMA_PAGAMENTO_INICIAL = "debito"` para a tela);
+  categoria própria opcional (sem ela, herda "Compras à vista", M02). Uma transação cada.
+- Fatura do mês: total = soma das compras (estimativa); `_sincronizar` a deixa `pago`, com a data da compra
+  mais recente, SEM nenhum registro em `pp_pagamentos` (P09: a D5 nunca a protege). As compras também nascem
+  `pago` (data = data da compra).
+- Excluir compra: `excluir_lancamento` de sempre (definitiva, recalcula, sem estorno, D07); sem compras, o mês
+  volta a "Sem compras".
+- Recusas na camada de dados (`OperacaoNaoDisponivelNaAvistaError`): pagamento parcial e "Marcar como paga"
+  da fatura, total informado, voltar à estimativa, não detalhado, compras de crédito (única, parcelada,
+  recorrente, detalhar, despesa não detalhada), prévia de crédito, total e vencimento em Editar superconta,
+  edição de crédito de uma compra à vista. Em `db.py` (`OperacaoDaAvistaError`): "Marcar como pendente"
+  (desfazer pagamento) e editar a data de pagamento da fatura ou das compras à vista. O pagamento parcial
+  genérico já recusa (conta paga).
+- Editar superconta à vista: só nome e descrição. Exclusão da agrupadora: as regras da E3 (nunca protegida
+  pela D5, porque não há registros de pagamento). Antes da competência inicial: recusado (não recua).
+
+### Decisões complementares da E4 (autônomas; para sua validação)
+
+| # | Questão | Adotada | Motivo e impacto |
+|---|---|---|---|
+| E4-1 | `_validar_data_da_compra` usava `date.today()` do módulo; o resto de `supercontas` usa `db.date.today()`. | Uniformizado em `db.date.today()`. | Mesmo relógio em todo o módulo (em produção, idêntico). Um teste antigo que misturava os dois relógios foi ajustado (`test_f1_etapa1b`). |
+| E4-2 | As compras à vista ficam com qual status? | `pago`, com a data da compra. | Coerência: "compras já pagas". Não entram em totais (a F1 só soma a fatura). |
+| E4-3 | Vencimento técnico. | Dia 31 (último dia do mês), nunca exibido. | Como no diagnóstico de 25/11; a linha de Início fica no fim do mês. |

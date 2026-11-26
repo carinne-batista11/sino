@@ -90,6 +90,15 @@ class FaturaNaoEncontradaError(SupercontaError):
         super().__init__("Não há fatura neste mês.")
 
 
+class OperacaoNaoDisponivelNaAvistaError(SupercontaError):
+    """E4 (26/11/2026): ação de superconta em crédito pedida numa superconta à vista (pagamento, total
+    informado, vencimento, compras não detalhadas, parceladas e recorrentes) -- ou o contrário."""
+
+    def __init__(self, mensagem="Esta ação não está disponível na superconta à vista: o total é sempre a soma "
+                                "das compras, já pagas."):
+        super().__init__(mensagem)
+
+
 class ForaDoPeriodoError(SupercontaError):
     """E3 (D10 e permanência, 26/11/2026): lançamento, total ou exclusão fora do período da superconta --
     antes da competência inicial ou a partir da competência final (encerramento)."""
@@ -252,7 +261,7 @@ def _validar_data_da_compra(data_iso):
     """Data da compra: vazia, ou uma data válida até hoje (data local do aplicativo)."""
     _validar_data(data_iso, "Informe uma data da compra válida ou deixe em branco.")
     if data_iso is not None:
-        hoje = date.today()
+        hoje = db.date.today()  # E4: o mesmo relógio do resto do módulo (obter_fatura, encerrar_lancamento)
         if date.fromisoformat(data_iso) > hoje:
             raise DataDaCompraFuturaError(hoje)
 
@@ -415,14 +424,15 @@ _COLUNAS_LANCAMENTO = """
     (pc.serie_id IS NOT NULL), sr.frequencia, sr.data_termino, sr.ativa, sr.data_inicio,
     COALESCE(l.superconta_id, ls.superconta_id), c.posicao, pc.quantidade_original,
     (c.id IN (SELECT conta_id FROM ocorrencias_valor_pendente)),
-    (c.serie_id IN (SELECT serie_id FROM series_valor_variavel))
+    (c.serie_id IN (SELECT serie_id FROM series_valor_variavel)),
+    l.forma_pagamento
 """
 
 
 def _lancamento(linha):
     (conta_id, nome, valor, categoria_id, serie_id, data_vencimento, descricao, nao_detalhado,
      data_compra, parcelada, frequencia, data_termino, ativa, data_inicio, superconta_id, posicao,
-     quantidade_original, valor_pendente, variavel) = linha
+     quantidade_original, valor_pendente, variavel, forma_pagamento) = linha
     if serie_id is None:
         tipo = "unica"
     else:
@@ -434,6 +444,7 @@ def _lancamento(linha):
         "tipo": tipo, "data_termino": data_termino, "ativa": ativa is None or ativa == 1,
         "primeira_competencia": competencia_de(data_inicio) if data_inicio else competencia_de(data_vencimento),
         "superconta_id": superconta_id, "valor_pendente": bool(valor_pendente), "variavel": bool(variavel),
+        "forma_pagamento": forma_pagamento,  # E4: só nas compras à vista ("debito", "pix", "dinheiro")
     }
     if parcelada:
         # F1-13: numeração ORIGINAL -- a posição da parcela e a quantidade do parcelamento
@@ -450,6 +461,19 @@ def _herdar_categoria(lancamento, categoria_da_superconta):
     lancamento["categoria_efetiva_id"] = propria if propria is not None else categoria_da_superconta
     lancamento["categoria_herdada"] = propria is None and categoria_da_superconta is not None
     return lancamento
+
+
+def _modalidade(cursor, superconta_id):
+    linha = cursor.execute("SELECT modalidade FROM f1_supercontas WHERE id = ?", (superconta_id,)).fetchone()
+    if linha is None:
+        raise SupercontaNaoEncontradaError()
+    return linha[0]
+
+
+def _exigir_credito(cursor, superconta_id):
+    """E4: recusa (OperacaoNaoDisponivelNaAvistaError) as ações que só existem na superconta em crédito."""
+    if _modalidade(cursor, superconta_id) == "avista":
+        raise OperacaoNaoDisponivelNaAvistaError()
 
 
 def _dados_superconta(cursor, superconta_id):
@@ -559,6 +583,7 @@ def _sincronizar(cursor, superconta_id):
     total em vigor e o nome de todas, e remove só a estimativa que ficou vazia
     (sem nenhuma compra) e sem nenhum registro de pagamento. Vencimentos já gravados não mudam."""
     _, nome, _ = _dados_superconta(cursor, superconta_id)
+    avista = _modalidade(cursor, superconta_id) == "avista"
     lancamentos = _lancamentos_por_competencia(cursor, superconta_id)
     faturas = {comp: (conta_id, informado) for conta_id, comp, informado in cursor.execute(
         "SELECT conta_id, competencia, total_informado FROM f1_faturas WHERE superconta_id = ?",
@@ -583,6 +608,13 @@ def _sincronizar(cursor, superconta_id):
         cursor.execute("UPDATE contas SET nome = ? WHERE id = ?", (nome, conta_id))
         valor = informado if informado is not None else _reais(_centavos(total_lancamentos))
         _atualizar_valor_da_fatura(cursor, conta_id, valor)
+        if avista:
+            # E4 (P09): a fatura à vista é paga pelas próprias compras -- status 'pago', data da compra mais
+            # recente do mês, sem nenhum registro em pp_pagamentos (assim a D5 nunca a protege).
+            cursor.execute(
+                f"UPDATE contas SET status = 'pago', data_pagamento = (SELECT MAX(COALESCE(l.data_compra, "
+                f"c.data_vencimento)) {_DE_LANCAMENTOS} AND substr(c.data_vencimento, 1, 7) = ?) WHERE id = ?",
+                (superconta_id, competencia, conta_id))
         # D09 (E3): uma competência excluída que voltou a ter registro (fatura) é reativada.
         cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id = ? AND competencia = ?",
                        (superconta_id, competencia))
@@ -729,8 +761,8 @@ def obter_fatura(superconta_id, competencia):
     """
     def consulta(cursor):
         _, nome, dia = _dados_superconta(cursor, superconta_id)
-        categoria_id, descricao = cursor.execute(
-            "SELECT categoria_id, descricao FROM f1_supercontas WHERE id = ?", (superconta_id,)).fetchone()
+        categoria_id, descricao, modalidade = cursor.execute(
+            "SELECT categoria_id, descricao, modalidade FROM f1_supercontas WHERE id = ?", (superconta_id,)).fetchone()
         futuras = cursor.execute(
             f"SELECT COUNT(*), COALESCE(SUM(c.valor), 0), COUNT(DISTINCT c.serie_id) {_DE_LANCAMENTOS} "
             f"AND {_PARCELADA} AND substr(c.data_vencimento, 1, 7) > ?", (superconta_id, competencia)).fetchone()
@@ -747,9 +779,9 @@ def obter_fatura(superconta_id, competencia):
             "ORDER BY COALESCE(l.nao_detalhado, ls.nao_detalhado), c.id",
             (superconta_id, competencia)).fetchall()]
         pago = _pago_centavos(cursor, fatura[0]) if fatura is not None else 0
-        return nome, dia, categoria_id, descricao, futuras, fatura, lancamentos, pago
+        return nome, dia, categoria_id, descricao, futuras, fatura, lancamentos, pago, modalidade
 
-    nome, dia, categoria_id, descricao, futuras, fatura, lancamentos, pago = _ler(consulta)
+    nome, dia, categoria_id, descricao, futuras, fatura, lancamentos, pago, modalidade = _ler(consulta)
     detalhado = sum(_centavos(l["valor"]) for l in lancamentos if not l["nao_detalhado"])
     despesas_nao_detalhadas = sum(_centavos(l["valor"]) for l in lancamentos if l["nao_detalhado"])
     total_lancamentos = detalhado + despesas_nao_detalhadas
@@ -786,7 +818,7 @@ def obter_fatura(superconta_id, competencia):
     sem_termino = [r for r in recorrentes if r["termino"] is None]
     return {
         "superconta_id": superconta_id, "nome": nome, "dia_vencimento": dia, "descricao": descricao,
-        "competencia": competencia, "existe": fatura is not None, "sem_compras": fatura is None, "conta_id": conta_id,
+        "modalidade": modalidade, "competencia": competencia, "existe": fatura is not None, "sem_compras": fatura is None, "conta_id": conta_id,
         "data_vencimento": data_vencimento, "status": status, "data_pagamento": data_pagamento,
         "total_informado": informado, "estimativa": estimativa,
         "total": _reais(total), "detalhado": _reais(detalhado),
@@ -1056,8 +1088,119 @@ def criar_superconta(usuario_id, nome, total, data_vencimento, *, descricao=None
     return _executar(operacao)
 
 
+# ------------------------------------------------------------------
+#  E4 (26/11/2026): Superconta À Vista -- camada de dados
+#
+#  Agrupadora de compras já pagas: o total do mês é sempre a soma das compras;
+#  a fatura do mês (linha de Início) e as compras ficam com status 'pago', sem
+#  nenhum registro em pp_pagamentos (P09); sem vencimento exibido (dia técnico 31
+#  = último dia do mês, só para a competência e a ordem), sem total informado,
+#  compras não detalhadas, parceladas ou recorrentes. Cada compra: nome, valor,
+#  data (dentro da competência e nunca futura, D06), forma de pagamento (Débito,
+#  Pix, Dinheiro, obrigatória, D05), categoria própria opcional (a herdada é
+#  "Compras à vista", D03) e descrição. Excluir uma compra é definitivo e só
+#  recalcula o total (D07); sem compras, o mês fica "Sem compras" (E3).
+# ------------------------------------------------------------------
+DIA_TECNICO_AVISTA = 31
+FORMAS_PAGAMENTO = db.FORMAS_PAGAMENTO  # ("debito", "pix", "dinheiro")
+NOMES_FORMAS_PAGAMENTO = {"debito": "Débito", "pix": "Pix", "dinheiro": "Dinheiro"}
+FORMA_PAGAMENTO_INICIAL = "debito"  # D05: Débito já vem escolhido na tela
+
+
+def _validar_forma_pagamento(forma):
+    if forma not in FORMAS_PAGAMENTO:
+        raise ValorInvalidoError("Escolha a forma de pagamento: Débito, Pix ou Dinheiro.")
+
+
+def _validar_data_da_compra_avista(data_compra, competencia):
+    """D06: obrigatória, dentro da competência e nunca futura."""
+    if not data_compra:
+        raise ValorInvalidoError("Informe a data da compra.")
+    _validar_data_da_compra(data_compra)
+    if competencia_de(data_compra) != competencia:
+        raise ValorInvalidoError(f"A data da compra precisa estar em {_nome_da_competencia(competencia)}.")
+
+
+def _exigir_avista(cursor, superconta_id):
+    if _modalidade(cursor, superconta_id) != "avista":
+        raise OperacaoNaoDisponivelNaAvistaError("Esta ação é só da superconta à vista.")
+
+
+def criar_superconta_avista(usuario_id, nome, competencia_inicial, *, descricao=None):
+    """Superconta à vista: nome, competência inicial (AAAA-MM) e descrição. Categoria "Compras à vista"
+    (criada se faltar, D03). Nenhuma fatura é criada: o mês fica "Sem compras" até a primeira compra."""
+    _validar_nome(nome, "Digite um nome para a superconta.")
+    _validar_competencia(competencia_inicial)
+    descricao = limites.normalizar_descricao(descricao)
+    db._validar_textos_conta(nome, descricao)
+
+    def operacao(cursor):
+        categoria_id = db.categoria_da_modalidade_no_cursor(cursor, usuario_id, "avista")
+        cursor.execute(
+            "INSERT INTO f1_supercontas (usuario_id, nome, dia_vencimento, categoria_id, descricao, modalidade, "
+            "competencia_inicial) VALUES (?, ?, ?, ?, ?, 'avista', ?)",
+            (usuario_id, nome, DIA_TECNICO_AVISTA, categoria_id, descricao, competencia_inicial))
+        return cursor.lastrowid
+
+    return _executar(operacao)
+
+
+def adicionar_compra_avista(superconta_id, competencia, nome, valor, data_compra, forma_pagamento,
+                            categoria_id=None, descricao=None):
+    """Compra à vista na `competencia` (a aberta nos Detalhes). Devolve o id da compra. Numa transação: a
+    compra, a fatura do mês (criada se faltar, paga) e o total."""
+    _validar_competencia(competencia)
+    _validar_nome(nome, "Digite um nome para a compra.")
+    valor = _validar_valor(valor)
+    _validar_data_da_compra_avista(data_compra, competencia)
+    _validar_forma_pagamento(forma_pagamento)
+    descricao = limites.normalizar_descricao(descricao)
+    db._validar_textos_conta(nome, descricao)
+
+    def operacao(cursor):
+        usuario_id, _, dia = _dados_superconta(cursor, superconta_id)
+        _exigir_avista(cursor, superconta_id)
+        _exigir_no_periodo(cursor, superconta_id, [competencia])
+        cursor.execute(
+            "INSERT INTO contas (usuario_id, categoria_id, nome, valor, data_vencimento, status, data_pagamento, "
+            "descricao) VALUES (?, ?, ?, ?, ?, 'pago', ?, ?)",
+            (usuario_id, categoria_id, nome, valor, data_da_fatura(dia, competencia), data_compra, descricao))
+        conta_id = cursor.lastrowid
+        cursor.execute("INSERT INTO f1_lancamentos (conta_id, superconta_id, nao_detalhado, data_compra, "
+                       "forma_pagamento) VALUES (?, ?, 0, ?, ?)",
+                       (conta_id, superconta_id, data_compra, forma_pagamento))
+        _sincronizar(cursor, superconta_id)
+        return conta_id
+
+    return _executar(operacao)
+
+
+def editar_compra_avista(conta_id, nome, valor, data_compra, forma_pagamento, categoria_id=None, descricao=None):
+    """Editar compra à vista: nome, valor, data (dentro da mesma competência, D06), forma de pagamento,
+    categoria e descrição. A compra não muda de mês nem de superconta."""
+    _validar_nome(nome, "Digite um nome para a compra.")
+    valor = _validar_valor(valor)
+    _validar_forma_pagamento(forma_pagamento)
+    descricao = limites.normalizar_descricao(descricao)
+    db._validar_textos_conta(nome, descricao)
+    lancamento = obter_lancamento(conta_id)
+    _validar_data_da_compra_avista(data_compra, lancamento["competencia"])
+
+    def operacao(cursor):
+        _exigir_avista(cursor, lancamento["superconta_id"])
+        cursor.execute("UPDATE contas SET nome = ?, valor = ?, categoria_id = ?, descricao = ?, data_pagamento = ? "
+                       "WHERE id = ?",
+                       (nome, valor, categoria_id, descricao, data_compra, conta_id))
+        cursor.execute("UPDATE f1_lancamentos SET data_compra = ?, forma_pagamento = ? WHERE conta_id = ?",
+                       (data_compra, forma_pagamento, conta_id))
+        _sincronizar(cursor, lancamento["superconta_id"])
+
+    _executar(operacao)
+
+
 def _definir_total(cursor, superconta_id, competencia, total):
     _dados_superconta(cursor, superconta_id)
+    _exigir_credito(cursor, superconta_id)  # E4: na À Vista o total é sempre a soma das compras
     _exigir_no_periodo(cursor, superconta_id, [competencia])  # E3
     lancamentos = _total_de_lancamentos(cursor, superconta_id, competencia)
     if _centavos(total) < _centavos(lancamentos):
@@ -1074,6 +1217,7 @@ def _mudar_vencimento(cursor, superconta_id, competencia, data_vencimento):
     """Decisão 5: o novo dia vale para a competência escolhida e as seguintes
     SEM registros de pagamento (e para as faturas criadas depois); as que têm
     pagamentos e as anteriores mantêm o vencimento que tinham."""
+    _exigir_credito(cursor, superconta_id)  # E4: a À Vista não tem vencimento
     _validar_data(data_vencimento, "Informe a data de vencimento da fatura.")
     if competencia_de(data_vencimento) != competencia:
         raise VencimentoForaDaCompetenciaError()
@@ -1128,6 +1272,7 @@ def definir_total(superconta_id, competencia, total):
 def remover_total(superconta_id, competencia):
     """Volta a fatura para a estimativa (só sem pagamentos ativos e conciliada)."""
     def operacao(cursor):
+        _exigir_credito(cursor, superconta_id)
         fatura = _fatura(cursor, superconta_id, competencia)
         if fatura is None:
             raise FaturaNaoEncontradaError()
@@ -1155,6 +1300,7 @@ def definir_nao_detalhado(superconta_id, competencia, valor):
 
     def operacao(cursor):
         _dados_superconta(cursor, superconta_id)
+        _exigir_credito(cursor, superconta_id)
         detalhado = despesas = 0
         for nao_detalhado, total in cursor.execute(
                 f"SELECT COALESCE(l.nao_detalhado, ls.nao_detalhado), SUM(c.valor) {_DE_LANCAMENTOS} "
@@ -1223,6 +1369,7 @@ def _exigir_pagavel(superconta_id, competencia, valor_centavos=None):
       * D1: com compras de "Valor pendente", o saldo CONHECIDO pode ser pago (inteiro ou em partes, até o
         saldo); só a fatura cujo total conhecido não deixa saldo a pagar é recusada (nada de R$ 0,00)."""
     def consulta(cursor):
+        _exigir_credito(cursor, superconta_id)  # E4: a fatura à vista já é paga pelas compras
         fatura = _fatura(cursor, superconta_id, competencia)
         if fatura is None:
             raise FaturaNaoEncontradaError()
@@ -1577,6 +1724,7 @@ def planejar_compra(superconta_id, valor, tipo, primeira_competencia, parcelas=N
         _, _, dia = _dados_superconta(cursor, superconta_id)
         ocorrencias = _ocorrencias_da_compra(dia, valor, tipo, primeira_competencia, valores_parcelas, termino,
                                              variavel)
+        _exigir_credito(cursor, superconta_id)
         _exigir_no_periodo(cursor, superconta_id, [c for c, _ in ocorrencias],
                            sem_termino=tipo in ("mensal", "anual") and termino is None)
         return _plano(cursor, superconta_id, ocorrencias, modo)
@@ -1662,6 +1810,7 @@ def criar_lancamento(superconta_id, nome, valor, tipo, primeira_competencia, cat
 
     def operacao(cursor):
         usuario_id, _, dia = _dados_superconta(cursor, superconta_id)
+        _exigir_credito(cursor, superconta_id)  # E4: na À Vista, adicionar_compra_avista
         data_vencimento = data_da_fatura(dia, primeira_competencia)
         ocorrencias = _ocorrencias_da_compra(dia, valor, tipo, primeira_competencia, valores_parcelas,
                                              termino, variavel)
@@ -1822,6 +1971,9 @@ def editar_lancamento(conta_id, escopo, nome, valor, categoria_id=None, descrica
         raise ValorInvalidoError("Escolha \"Somente este mês\" ou \"Este mês em diante\".")
     _validar_nome(nome, "Digite um nome para a compra.")
     lancamento = obter_lancamento(conta_id)
+    if _ler(lambda cursor: _modalidade(cursor, lancamento["superconta_id"])) == "avista":
+        raise OperacaoNaoDisponivelNaAvistaError("Na superconta à vista, a compra se edita pela edição da compra "
+                                                 "à vista.")
     if valor is not None:
         valor = _validar_valor(valor, aceita_zero=lancamento["variavel"])
     parcelada = lancamento["tipo"] == "parcelada"
