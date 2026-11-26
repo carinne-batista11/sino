@@ -280,3 +280,17 @@ encerramento; "teste D4" passa a aparecer como "Sem compras" nos meses sem fatur
 | E5-3 | Cores dos chips de forma de pagamento. | Débito verde `#43A047`, Pix roxo `#7E57C2`, Dinheiro amarelo `#FBC02D` (cores da paleta), novos papéis `forma_*` em `cores.py`. | Regra do projeto: nenhuma cor fixa em `main.py`. Revisáveis na conferência visual. |
 | E5-4 | Adicionar compra num mês futuro. | Botão substituído por "Compras à vista são registradas a partir do dia da compra." | D06: não há data válida num mês que não começou. |
 | E5-5 | Data inicial do formulário. | Hoje (no mês atual) ou o último dia do mês (mês passado). | Menos toques no caso comum. |
+
+## 9. E6 — validação final (26/11/2026)
+
+- **Suíte completa:** 2.827 OK em 2.258 s sobre `f1-avista-e5` (`logs/suite_final_20261126.txt`). Evolução:
+  E1 2.720 → E2 2.759 → paleta 2.762 → E3 2.790 → E4 2.810 → E5/E6 2.827. Nenhum teste removido ou
+  desativado; os ajustados têm a justificativa no próprio teste e nos relatórios de cada etapa.
+- **App real** (Xephyr, banco descartável): 20 capturas em claro/escuro e 1000/380/320 px, fluxo real de criar
+  a superconta à vista e adicionar compra conferido no banco; cinco defeitos visuais encontrados e corrigidos
+  (`provas/e6_20261126/CAPTURAS.md`).
+- **Banco fictício do ambiente** (com o código final, numa cópia): validação OK, integridade OK, 0 violações de
+  FK, rotina das categorias sem gravação, gráfico = total do mês em todos os meses conferidos
+  (`provas/e6_20261126/conferencia_ficticio_final.json`). SHA `9250228d…` (o mesmo da E2: E3–E5 não exigiram
+  alteração de dados).
+- **Pontos de recuperação:** E0, E1, E2, paleta, E3, E4 e o final — todos com SHA256SUMS conferido.
