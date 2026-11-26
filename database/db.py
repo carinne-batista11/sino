@@ -471,6 +471,7 @@ def _criar_tabelas_v6(cursor, banco_novo):
         _criar_tabela_pagamentos(cursor)
         _criar_tabelas_v11(cursor)
         _criar_tabelas_v12(cursor)
+        _aplicar_v13(cursor)  # banco novo: o mesmo DDL que a migração v12 -> v13 grava
         cursor.execute(f"PRAGMA user_version = {VERSAO_SCHEMA_ATUAL};")
 
 
@@ -883,7 +884,8 @@ COLUNAS_ACEITES = (
 VERSAO_SCHEMA_V10 = 10
 VERSAO_SCHEMA_V11 = 11  # Sino 6.12: parcelamentos, séries variáveis e valores pendentes
 VERSAO_SCHEMA_V12 = 12  # F1: Supercontas (F1-01; Comprovantes passam à v13 ou posterior)
-VERSAO_SCHEMA_ATUAL = VERSAO_SCHEMA_V12
+VERSAO_SCHEMA_V13 = 13  # F1 À Vista (E1, 25/11/2026): modalidades, permanência e categorias padrão
+VERSAO_SCHEMA_ATUAL = VERSAO_SCHEMA_V13
 TABELA_PAGAMENTOS = "pp_pagamentos"
 TIPOS_PAGAMENTO = ("parcial", "saldo", "integral")
 DDL_PAGAMENTOS = """
@@ -912,7 +914,7 @@ COLUNAS_PAGAMENTOS = (
 # user_version que esta versão do app sabe tratar: 0 (bancos anteriores ao
 # controle de versão, validados estruturalmente como v5), 6, 7, 8, 9 e 10.
 VERSOES_SUPORTADAS = (0, VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8, VERSAO_SCHEMA_V9,
-                      VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12)
+                      VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13)
 
 
 class ColisaoDeEmailError(RuntimeError):
@@ -1076,12 +1078,15 @@ def _exigir_versao_suportada(cursor):
 
 
 def _divergencias_schema_v5(cursor):
-    """Tabelas cujas colunas não são exatamente as da v5 (+ as da v6/v7 já presentes)."""
+    """Tabelas cujas colunas não são exatamente as da v5 (+ as da v6/v7 já presentes; a partir da
+    v13, também `categorias.chave` -- só num banco com user_version 13 ou maior)."""
     problemas = []
+    cursor.execute("PRAGMA user_version")
+    posteriores = COLUNAS_V7 + (COLUNAS_V13_CONHECIDAS if cursor.fetchone()[0] >= VERSAO_SCHEMA_V13 else ())
     for tabela, colunas_v5 in COLUNAS_V5.items():
         cursor.execute(f"PRAGMA table_info({tabela})")
         existentes = {linha[1] for linha in cursor.fetchall()}
-        colunas_v6 = {coluna for t, coluna, _, _ in COLUNAS_V6 + COLUNAS_V7 if t == tabela}
+        colunas_v6 = {coluna for t, coluna, _, _ in COLUNAS_V6 + posteriores if t == tabela}
         faltando = [c for c in colunas_v5 if c not in existentes]
         desconhecidas = sorted(existentes - set(colunas_v5) - colunas_v6)
         if faltando or desconhecidas:
@@ -1184,7 +1189,7 @@ def _verificar_schema_v6(cursor):
         and resultado["indice_email_ci"] == "valido"
         and resultado["user_version"] in (VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8,
                                           VERSAO_SCHEMA_V9, VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11,
-                                          VERSAO_SCHEMA_V12)
+                                          VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13)
         and resultado["integridade"] == ["ok"]
         and not resultado["violacoes_fk"]
     )
@@ -1361,7 +1366,7 @@ class BancoNaoPreparadoError(RuntimeError):
             versoes_aceitas = (validacao.get("versao_esperada", VERSAO_SCHEMA_V7),)
         else:
             versoes_aceitas = (VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8, VERSAO_SCHEMA_V9,
-                               VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12)
+                               VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13)
         if validacao.get("user_version") not in versoes_aceitas:
             falhas.append("user_version")
         if v8 and validacao.get("tabela_autorizacoes") != "valida":
@@ -1383,6 +1388,12 @@ class BancoNaoPreparadoError(RuntimeError):
         for chave in ("ocorrencias_sem_posicao", "series_sem_posicao_ancora", "colunas_fora_do_schema"):
             if validacao.get(chave):
                 falhas.append(chave)
+        # F1 À Vista (v13): objetos e dados da v13 fora das regras.
+        for nome, estado in (validacao.get("objetos_v13") or {}).items():
+            if estado != "valida":
+                falhas.append(nome)
+        if validacao.get("dados_v13_invalidos"):
+            falhas.append("dados_v13_invalidos")
         super().__init__(f"Banco não está pronto (itens com problema: {', '.join(falhas)}).")
 
 
@@ -1601,7 +1612,7 @@ def validar_schema_atual(caminho_banco=None):
         raise FileNotFoundError(f"Banco não encontrado: {caminho_banco}")
     conexao = sqlite3.connect(caminho_banco)
     try:
-        return _verificar_schema_v12(conexao.cursor())
+        return _verificar_schema_v13(conexao.cursor())
     finally:
         conexao.close()
 
@@ -2565,14 +2576,16 @@ def _criar_tabelas_v12(cursor):
     cursor.execute(DDL_GATILHO_F1_CONTAS)
 
 
-def _estado_tabela_v12(cursor, tabela):
-    """'ausente', 'valida' ou 'incompativel' (como `_estado_tabela_v11`)."""
+def _estado_tabela_v12(cursor, tabela, objetos_esperados=None):
+    """'ausente', 'valida' ou 'incompativel' (como `_estado_tabela_v11`). `objetos_esperados`:
+    OBJETOS_V12 (padrão) ou, num banco v13, OBJETOS_V12_NA_V13 (as colunas e o gatilho da v13)."""
+    objetos_esperados = OBJETOS_V12 if objetos_esperados is None else objetos_esperados
     cursor.execute("SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? OR name = ?", (tabela, tabela))
     objetos = cursor.fetchall()
     if not objetos:
         return "ausente"
     encontrados = {(tipo, nome): _normalizar_ddl(sql or "") for tipo, nome, sql in objetos}
-    esperados = {chave: _normalizar_ddl(ddl) for chave, ddl in OBJETOS_V12[tabela].items()}
+    esperados = {chave: _normalizar_ddl(ddl) for chave, ddl in objetos_esperados[tabela].items()}
     if encontrados != esperados:
         return "incompativel"
     cursor.execute(f"PRAGMA foreign_key_list({tabela})")
@@ -2592,8 +2605,13 @@ def _estado_gatilho_f1_contas(cursor):
     return "valida"
 
 
-def _estados_v12(cursor):
-    estados = {tabela: _estado_tabela_v12(cursor, tabela) for tabela in DDL_V12}
+def _estados_v12(cursor, versao=None):
+    """Estados dos objetos da v12. `versao` (padrão: o user_version do banco): a partir da 13, as
+    tabelas da v12 são esperadas com as colunas e o gatilho da v13 (ALTER TABLE muda o DDL gravado)."""
+    if versao is None:
+        versao = cursor.execute("PRAGMA user_version").fetchone()[0]
+    objetos = OBJETOS_V12_NA_V13 if versao >= VERSAO_SCHEMA_V13 else OBJETOS_V12
+    estados = {tabela: _estado_tabela_v12(cursor, tabela, objetos) for tabela in DDL_V12}
     estados[GATILHO_F1_CONTAS] = _estado_gatilho_f1_contas(cursor)
     return estados
 
@@ -2629,7 +2647,7 @@ def _verificar_schema_v12(cursor, versao_esperada=VERSAO_SCHEMA_V12):
     """Checagens da v11 (com user_version `versao_esperada`) + as tabelas da v12
     exatas (com índices e gatilhos), o gatilho em `contas` e os dados dentro das regras."""
     resultado = _verificar_schema_v11(cursor, versao_esperada=versao_esperada)
-    resultado["tabelas_v12"] = _estados_v12(cursor)
+    resultado["tabelas_v12"] = _estados_v12(cursor, versao_esperada)
     validas = all(estado == "valida" for estado in resultado["tabelas_v12"].values())
     consultaveis = validas and resultado["tabela_pagamentos"] == "valida"
     resultado["dados_v12_invalidos"] = _dados_v12_invalidos(cursor) if consultaveis else None
@@ -2679,7 +2697,7 @@ def migrar_schema_v12(caminho_banco=None):
         if versao < VERSAO_SCHEMA_V11:
             raise SchemaV12IncompativelError(
                 [f"user_version {versao}: o banco precisa passar pela migração v11 antes da v12"])
-        estados = _estados_v12(cursor)
+        estados = _estados_v12(cursor, versao)
 
         if versao >= VERSAO_SCHEMA_V12:
             problemas = [f"{nome} {estado}" for nome, estado in estados.items() if estado != "valida"]
@@ -2719,6 +2737,351 @@ def migrar_schema_v12(caminho_banco=None):
         if (not verificacao["ok"] or _contagens(cursor) != contagens_antes
                 or _dados_v11(cursor) != dados_antes):
             raise RuntimeError("Validação pós-migração v12 falhou; alterações revertidas.")
+
+        cursor.execute("COMMIT;")
+    except BaseException:
+        _reverter_transacao(conexao)
+        raise
+    finally:
+        conexao.close()
+
+    return {"executado": True, "backup": caminho_backup}
+
+
+# ------------------------------------------------------------------
+#  Schema v13 (F1 À Vista, E1 de 25/11/2026). Migração ADITIVA, no padrão da
+#  v11/v12, sem reconstruir tabelas (só ALTER TABLE ADD COLUMN e objetos novos):
+#    * f1_supercontas: `modalidade` ('credito' | 'avista'; as existentes ficam
+#      'credito'), `competencia_inicial` (permanência; preenchida com a primeira
+#      competência conhecida da superconta) e `competencia_final` (encerramento
+#      por "Este mês em diante"; vazia = ativa);
+#    * f1_lancamentos: `forma_pagamento` ('debito' | 'pix' | 'dinheiro'; só nas
+#      compras à vista);
+#    * categorias: `chave` ('cartao_credito' | 'compras_avista': categorias padrão
+#      das agrupadoras; vazia nas demais) e o índice que a torna única por usuário;
+#    * f1_competencias_excluidas: competências explicitamente excluídas por
+#      "Somente este mês" (D01);
+#    * gatilho que impede mudar a modalidade depois da criação.
+#  Só a estrutura: categorias padrão, permanência, exclusões e À Vista são das
+#  etapas seguintes (E2-E5); nesta etapa todas as colunas novas ficam no valor
+#  padrão, salvo `competencia_inicial`. Exclusão explícita (sem ON DELETE
+#  CASCADE): quem exclui supercontas apaga antes as competências excluídas delas.
+# ------------------------------------------------------------------
+TABELA_F1_COMPETENCIAS_EXCLUIDAS = "f1_competencias_excluidas"
+MODALIDADES_SUPERCONTA = ("credito", "avista")
+FORMAS_PAGAMENTO = ("debito", "pix", "dinheiro")
+CHAVES_CATEGORIAS_PADRAO = ("cartao_credito", "compras_avista")
+MENSAGEM_F1_MODALIDADE_FIXA = "F1: a modalidade de uma superconta não muda depois da criação."
+# Colunas acrescentadas, na ordem do ALTER TABLE: (tabela, coluna, definição, (tipo, notnull, default)).
+COLUNAS_V13 = (
+    (TABELA_F1_SUPERCONTAS, "modalidade",
+     "TEXT NOT NULL DEFAULT 'credito' CHECK (modalidade IN ('credito', 'avista'))", ("TEXT", 1, "'credito'")),
+    (TABELA_F1_SUPERCONTAS, "competencia_inicial", "TEXT", ("TEXT", 0, None)),
+    (TABELA_F1_SUPERCONTAS, "competencia_final", "TEXT", ("TEXT", 0, None)),
+    (TABELA_F1_LANCAMENTOS, "forma_pagamento",
+     "TEXT CHECK (forma_pagamento IN ('debito', 'pix', 'dinheiro'))", ("TEXT", 0, None)),
+    ("categorias", "chave", "TEXT CHECK (chave IN ('cartao_credito', 'compras_avista'))", ("TEXT", 0, None)),
+)
+# Colunas da v13 em tabelas da v5: aceitas por `_divergencias_schema_v5` só num banco v13 ou maior.
+COLUNAS_V13_CONHECIDAS = tuple(coluna for coluna in COLUNAS_V13 if coluna[0] in COLUNAS_V5)
+INDICE_CATEGORIAS_CHAVE = "idx_categorias_chave"
+DDL_INDICE_CATEGORIAS_CHAVE = (f"CREATE UNIQUE INDEX {INDICE_CATEGORIAS_CHAVE} ON categorias(usuario_id, chave) "
+                               "WHERE chave IS NOT NULL")
+DDL_F1_COMPETENCIAS_EXCLUIDAS = """
+CREATE TABLE f1_competencias_excluidas (
+    superconta_id INTEGER NOT NULL REFERENCES f1_supercontas(id),
+    competencia TEXT NOT NULL,
+    PRIMARY KEY (superconta_id, competencia)
+)
+"""
+OBJETOS_F1_COMPETENCIAS_EXCLUIDAS = {
+    ("table", TABELA_F1_COMPETENCIAS_EXCLUIDAS): DDL_F1_COMPETENCIAS_EXCLUIDAS,
+    # PRIMARY KEY composta: índice automático do SQLite (sem SQL próprio).
+    ("index", "sqlite_autoindex_f1_competencias_excluidas_1"): "",
+}
+CHAVES_F1_COMPETENCIAS_EXCLUIDAS = [("f1_supercontas", "superconta_id", "id")]
+GATILHO_F1_MODALIDADE = "f1_modalidade_fixa"
+DDL_GATILHO_F1_MODALIDADE = f"""
+CREATE TRIGGER {GATILHO_F1_MODALIDADE} BEFORE UPDATE OF modalidade ON f1_supercontas
+WHEN NEW.modalidade IS NOT OLD.modalidade
+BEGIN SELECT RAISE(ABORT, '{MENSAGEM_F1_MODALIDADE_FIXA}'); END
+"""
+# Colunas das tabelas da v12 (os dados preservados pela migração v13, sem as colunas novas).
+COLUNAS_TABELAS_V12 = {
+    TABELA_F1_SUPERCONTAS: ("id", "usuario_id", "nome", "dia_vencimento", "categoria_id", "descricao"),
+    TABELA_F1_FATURAS: ("conta_id", "superconta_id", "competencia", "total_informado"),
+    TABELA_F1_LANCAMENTOS: ("conta_id", "superconta_id", "nao_detalhado", "data_compra"),
+    TABELA_F1_LANCAMENTOS_SERIES: ("serie_id", "superconta_id", "nao_detalhado", "data_compra"),
+    TABELA_F1_PAGAMENTOS_DESCRICAO: ("pagamento_id", "descricao"),
+}
+
+
+def _ddl_com_colunas_v13(ddl, tabela):
+    """O DDL que o SQLite grava depois de ALTER TABLE ADD COLUMN: o texto original sem o ")" final,
+    mais ", <coluna> <definição>" de cada coluna acrescentada e o ")" de volta (comparado sem
+    diferenças de espaçamento, por `_normalizar_ddl`)."""
+    base = ddl.rstrip()
+    if not base.endswith(")"):
+        raise ValueError(f"DDL inesperado para {tabela}")
+    acrescimos = "".join(f", {coluna} {definicao}" for t, coluna, definicao, _ in COLUNAS_V13 if t == tabela)
+    return base[:-1] + acrescimos + ")"
+
+
+# Num banco v13, as tabelas da v12 alteradas têm o DDL com as colunas novas; f1_supercontas
+# também tem o gatilho da modalidade. As demais tabelas da v12 não mudam.
+OBJETOS_V12_NA_V13 = {tabela: dict(objetos) for tabela, objetos in OBJETOS_V12.items()}
+for _tabela in (TABELA_F1_SUPERCONTAS, TABELA_F1_LANCAMENTOS):
+    OBJETOS_V12_NA_V13[_tabela][("table", _tabela)] = _ddl_com_colunas_v13(DDL_V12[_tabela], _tabela)
+OBJETOS_V12_NA_V13[TABELA_F1_SUPERCONTAS][("trigger", GATILHO_F1_MODALIDADE)] = DDL_GATILHO_F1_MODALIDADE
+
+
+class SchemaV13IncompativelError(RuntimeError):
+    def __init__(self, problemas):
+        self.problemas = problemas
+        super().__init__("Banco incompatível com a migração v13 (F1 À Vista): " + "; ".join(problemas))
+
+
+def _aplicar_v13(cursor):
+    """Os objetos da v13, no cursor de quem chama (banco novo ou migração): as cinco colunas, o
+    índice das chaves de categoria, a tabela das competências excluídas e o gatilho da modalidade."""
+    for tabela, coluna, definicao, _ in COLUNAS_V13:
+        cursor.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {definicao}")
+    cursor.execute(DDL_INDICE_CATEGORIAS_CHAVE)
+    cursor.execute(DDL_F1_COMPETENCIAS_EXCLUIDAS)
+    cursor.execute(DDL_GATILHO_F1_MODALIDADE)
+
+
+def _estado_categorias_chave(cursor):
+    """'ausente', 'valida' ou 'incompativel': a coluna com o tipo esperado e, no DDL gravado de
+    `categorias`, a definição completa (com o CHECK) uma única vez. O ALTER TABLE a grava depois da
+    última coluna -- antes das restrições de tabela (FOREIGN KEY) quando houver --, e o texto anterior
+    de `categorias` varia entre bancos criados por versões diferentes."""
+    _, coluna, definicao, esperado = next(c for c in COLUNAS_V13 if c[0] == "categorias")
+    estado = _estado_coluna_v6(cursor, "categorias", coluna, esperado)
+    if estado != "valida":
+        return estado
+    sql = cursor.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'categorias'").fetchone()[0]
+    return "valida" if _normalizar_ddl(sql).count(_normalizar_ddl(f", {coluna} {definicao}")) == 1 else "incompativel"
+
+
+def _estado_indice_categorias_chave(cursor):
+    """'ausente', 'valida' ou 'incompativel': índice único e parcial de `categorias`, DDL exato."""
+    linha = cursor.execute("SELECT type, tbl_name, sql FROM sqlite_master WHERE name = ?",
+                           (INDICE_CATEGORIAS_CHAVE,)).fetchone()
+    if linha is None:
+        return "ausente"
+    if (linha[0], linha[1]) != ("index", "categorias") or _normalizar_ddl(linha[2]) != _normalizar_ddl(
+            DDL_INDICE_CATEGORIAS_CHAVE):
+        return "incompativel"
+    return "valida"
+
+
+def _estado_competencias_excluidas(cursor):
+    """'ausente', 'valida' ou 'incompativel': DDL exato, só o índice da chave primária (nenhum
+    índice ou gatilho a mais) e a chave estrangeira esperada."""
+    tabela = TABELA_F1_COMPETENCIAS_EXCLUIDAS
+    objetos = cursor.execute("SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? OR name = ?",
+                             (tabela, tabela)).fetchall()
+    if not objetos:
+        return "ausente"
+    encontrados = {(tipo, nome): _normalizar_ddl(sql or "") for tipo, nome, sql in objetos}
+    esperados = {chave: _normalizar_ddl(ddl) for chave, ddl in OBJETOS_F1_COMPETENCIAS_EXCLUIDAS.items()}
+    if encontrados != esperados:
+        return "incompativel"
+    cursor.execute(f"PRAGMA foreign_key_list({tabela})")
+    if sorted(tuple(linha[2:5]) for linha in cursor.fetchall()) != CHAVES_F1_COMPETENCIAS_EXCLUIDAS:
+        return "incompativel"
+    return "valida"
+
+
+def _estados_v13(cursor):
+    """Objetos próprios da v13. O DDL das tabelas da v12 alteradas (com os CHECKs das colunas novas)
+    e o gatilho da modalidade são conferidos com as tabelas da v12 (`_estados_v12` na versão 13)."""
+    estados = {f"{tabela}.{coluna}": _estado_coluna_v6(cursor, tabela, coluna, esperado)
+               for tabela, coluna, _, esperado in COLUNAS_V13 if tabela != "categorias"}
+    estados["categorias.chave"] = _estado_categorias_chave(cursor)
+    estados[INDICE_CATEGORIAS_CHAVE] = _estado_indice_categorias_chave(cursor)
+    estados[TABELA_F1_COMPETENCIAS_EXCLUIDAS] = _estado_competencias_excluidas(cursor)
+    return estados
+
+
+def _nao_e_competencia(coluna):
+    """Condição SQL: `coluna` não é uma competência AAAA-MM (inclusive NULL)."""
+    return (f"(typeof({coluna}) != 'text' OR {coluna} NOT GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]' "
+            f"OR substr({coluna}, 6, 2) NOT BETWEEN '01' AND '12')")
+
+
+def _dados_v13_invalidos(cursor):
+    """Linhas que contrariam as regras estruturais da v13 (os valores de modalidade, forma de
+    pagamento e chave são limitados pelos CHECKs; a unicidade da chave, pelo índice):
+    competência inicial obrigatória (AAAA-MM); final vazia ou AAAA-MM posterior à inicial; forma
+    de pagamento só em compra de superconta à vista; competência excluída AAAA-MM, de superconta
+    existente e dentro do período dela (da inicial até antes da final)."""
+    consultas = (
+        f"""SELECT COUNT(*) FROM f1_supercontas
+            WHERE {_nao_e_competencia('competencia_inicial')}
+               OR (competencia_final IS NOT NULL
+                   AND ({_nao_e_competencia('competencia_final')} OR competencia_final <= competencia_inicial))""",
+        """SELECT COUNT(*) FROM f1_lancamentos l JOIN f1_supercontas s ON s.id = l.superconta_id
+           WHERE l.forma_pagamento IS NOT NULL AND s.modalidade != 'avista'""",
+        f"""SELECT COUNT(*) FROM f1_competencias_excluidas e LEFT JOIN f1_supercontas s ON s.id = e.superconta_id
+            WHERE s.id IS NULL OR {_nao_e_competencia('e.competencia')}
+               OR e.competencia < s.competencia_inicial
+               OR (s.competencia_final IS NOT NULL AND e.competencia >= s.competencia_final)""",
+    )
+    return sum(cursor.execute(sql).fetchone()[0] for sql in consultas)
+
+
+def _verificar_schema_v13(cursor, versao_esperada=VERSAO_SCHEMA_V13):
+    """Checagens da v12 (com user_version `versao_esperada` e, a partir da 13, as tabelas da v12 com as
+    colunas e o gatilho da v13) + os objetos próprios da v13 e os dados dentro das regras."""
+    resultado = _verificar_schema_v12(cursor, versao_esperada=versao_esperada)
+    resultado["objetos_v13"] = _estados_v13(cursor)
+    validos = all(estado == "valida" for estado in resultado["objetos_v13"].values())
+    consultaveis = validos and all(estado == "valida" for estado in resultado["tabelas_v12"].values())
+    resultado["dados_v13_invalidos"] = _dados_v13_invalidos(cursor) if consultaveis else None
+    resultado["ok"] = resultado["ok"] and validos and resultado["dados_v13_invalidos"] == 0
+    return resultado
+
+
+def _dados_v12(cursor):
+    """Dados v11 + as tabelas da v12 com as colunas da v12 (preservados pela migração v13)."""
+    dados = _dados_v11(cursor)
+    for tabela, colunas in COLUNAS_TABELAS_V12.items():
+        cursor.execute(f"SELECT {', '.join(colunas)} FROM {tabela} ORDER BY 1")
+        dados[tabela] = cursor.fetchall()
+    return dados
+
+
+def _primeiras_competencias(cursor):
+    """{superconta_id: primeira competência conhecida ou None}: a menor entre as faturas, as compras
+    (avulsas e ocorrências de séries) e o início das séries de compras da superconta."""
+    return dict(cursor.execute("""
+        WITH competencias (superconta_id, competencia) AS (
+            SELECT superconta_id, competencia FROM f1_faturas
+            UNION ALL
+            SELECT l.superconta_id, substr(c.data_vencimento, 1, 7)
+              FROM f1_lancamentos l JOIN contas c ON c.id = l.conta_id
+            UNION ALL
+            SELECT ls.superconta_id, substr(c.data_vencimento, 1, 7)
+              FROM f1_lancamentos_series ls JOIN contas c ON c.serie_id = ls.serie_id
+            UNION ALL
+            SELECT ls.superconta_id, substr(sr.data_inicio, 1, 7)
+              FROM f1_lancamentos_series ls JOIN series_recorrencia sr ON sr.id = ls.serie_id
+        )
+        SELECT s.id, MIN(c.competencia) FROM f1_supercontas s
+          LEFT JOIN competencias c ON c.superconta_id = s.id
+         GROUP BY s.id ORDER BY s.id""").fetchall())
+
+
+def _objetos_v13_existentes(cursor):
+    """Itens da v13 já presentes num banco anterior à v13 (com qualquer definição)."""
+    existentes = [f"{tabela}.{coluna}" for tabela, coluna, _, _ in COLUNAS_V13
+                  if _coluna_existe(cursor, tabela, coluna)]
+    for nome in (INDICE_CATEGORIAS_CHAVE, TABELA_F1_COMPETENCIAS_EXCLUIDAS, GATILHO_F1_MODALIDADE):
+        if cursor.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (nome,)).fetchone():
+            existentes.append(nome)
+    return existentes
+
+
+def _v13_preenchida(cursor, primeiras):
+    """Depois da migração: todas as supercontas em crédito, com a competência inicial calculada e sem
+    final; nenhuma forma de pagamento, chave de categoria ou competência excluída."""
+    supercontas = dict(cursor.execute(
+        "SELECT id, competencia_inicial FROM f1_supercontas "
+        "WHERE modalidade = 'credito' AND competencia_final IS NULL").fetchall())
+    vazios = cursor.execute(
+        "SELECT (SELECT COUNT(*) FROM f1_lancamentos WHERE forma_pagamento IS NOT NULL)"
+        " + (SELECT COUNT(*) FROM categorias WHERE chave IS NOT NULL)"
+        " + (SELECT COUNT(*) FROM f1_competencias_excluidas)").fetchone()[0]
+    return supercontas == primeiras and vazios == 0
+
+
+def migrar_schema_v13(caminho_banco=None):
+    """
+    Migração v12 -> v13 (F1 À Vista, E1). Aditiva: as cinco colunas (`f1_supercontas.modalidade`,
+    `.competencia_inicial`, `.competencia_final`, `f1_lancamentos.forma_pagamento`,
+    `categorias.chave`), o índice único parcial das chaves de categoria, a tabela
+    `f1_competencias_excluidas` e o gatilho da modalidade. As supercontas existentes ficam em
+    crédito, ativas, com a competência inicial = a primeira competência conhecida delas.
+    Nenhuma conta, série, fatura, compra, pagamento ou categoria muda.
+
+    Mesmo roteiro da v12, tudo dentro de `BEGIN IMMEDIATE`. Antes de qualquer escrita e sem backup:
+      * `user_version` não suportada (VersaoDeBancoNaoSuportadaError) ou anterior à 12
+        (SchemaV13IncompativelError -- a v12 vem antes);
+      * banco v13: objetos exatos e dados válidos; senão SchemaV13IncompativelError (ou
+        BancoNaoPreparadoError, se o problema for de versões anteriores). Íntegro:
+        {"executado": False, "motivo": "já migrado"};
+      * banco v12: qualquer item da v13 já existente (com qualquer definição) é recusado;
+        superconta sem nenhuma fatura, compra ou série (competência inicial não inferível) também
+        -- nada é presumido nem apagado;
+      * banco v12 que não passa na própria validação: BancoNaoPreparadoError.
+    Depois: backup com integrity_check, criação, preenchimento, `user_version = 13`, validação
+    (schema v13, contagens e dados v12 idênticos, colunas novas como esperado) e COMMIT. Qualquer
+    falha reverte tudo; o backup, se já criado, permanece no disco.
+    Retorna {"executado": True, "backup": caminho}.
+    """
+    caminho_banco = caminho_banco or NOME_DO_BANCO
+    if not os.path.exists(caminho_banco):
+        raise FileNotFoundError(f"Banco não encontrado: {caminho_banco}")
+
+    conexao = sqlite3.connect(caminho_banco)
+    caminho_backup = None
+    try:
+        conexao.isolation_level = None
+        cursor = conexao.cursor()
+        cursor.execute("BEGIN IMMEDIATE;")
+
+        versao = _exigir_versao_suportada(cursor)
+        if versao < VERSAO_SCHEMA_V12:
+            raise SchemaV13IncompativelError(
+                [f"user_version {versao}: o banco precisa passar pela migração v12 antes da v13"])
+
+        if versao >= VERSAO_SCHEMA_V13:
+            verificacao = _verificar_schema_v13(cursor, versao_esperada=versao)
+            problemas = [f"{nome} {estado}" for nome, estado in
+                         {**verificacao["tabelas_v12"], **verificacao["objetos_v13"]}.items() if estado != "valida"]
+            if problemas:
+                raise SchemaV13IncompativelError([f"banco v{versao} com " + ", ".join(problemas)])
+            if verificacao["dados_v13_invalidos"]:
+                raise SchemaV13IncompativelError(
+                    [f"{verificacao['dados_v13_invalidos']} registro(s) da v13 fora das regras"])
+            if not verificacao["ok"]:
+                raise BancoNaoPreparadoError(verificacao)
+            cursor.execute("ROLLBACK;")
+            return {"executado": False, "motivo": "já migrado", "backup": None}
+
+        existentes = _objetos_v13_existentes(cursor)
+        if existentes:
+            raise SchemaV13IncompativelError([f"banco v{versao} já tem {', '.join(existentes)}"])
+        validacao_v12 = _verificar_schema_v12(cursor)
+        if not validacao_v12["ok"]:
+            raise BancoNaoPreparadoError(validacao_v12)
+        primeiras = _primeiras_competencias(cursor)
+        sem_competencia = [str(superconta_id) for superconta_id, competencia in primeiras.items()
+                           if competencia is None]
+        if sem_competencia:
+            raise SchemaV13IncompativelError(
+                [f"superconta(s) {', '.join(sem_competencia)} sem fatura, compra ou série: "
+                 "competência inicial não inferível"])
+
+        caminho_backup = criar_backup(caminho_banco, rotulo="v13")
+        if not _verificar_integridade_backup(caminho_backup):
+            raise RuntimeError(
+                f"Backup pré-migração v13 falhou no integrity_check ({caminho_backup}); migração abortada.")
+
+        contagens_antes = _contagens(cursor)
+        dados_antes = _dados_v12(cursor)
+
+        _aplicar_v13(cursor)
+        cursor.executemany("UPDATE f1_supercontas SET competencia_inicial = ? WHERE id = ?",
+                           [(competencia, superconta_id) for superconta_id, competencia in primeiras.items()])
+        cursor.execute(f"PRAGMA user_version = {VERSAO_SCHEMA_V13};")
+
+        verificacao = _verificar_schema_v13(cursor)
+        if (not verificacao["ok"] or _contagens(cursor) != contagens_antes
+                or _dados_v12(cursor) != dados_antes or not _v13_preenchida(cursor, primeiras)):
+            raise RuntimeError("Validação pós-migração v13 falhou; alterações revertidas.")
 
         cursor.execute("COMMIT;")
     except BaseException:
@@ -2772,17 +3135,19 @@ def preparar_banco():
     Retorna {"situacao": "criado" | "migrado" | "atual",
              "migracao": dict | None (v6), "migracao_v7": dict | None,
              "migracao_v8": dict | None, "migracao_v9": dict | None,
-             "migracao_v10": dict | None}.
+             "migracao_v10": dict | None, ..., "migracao_v13": dict | None}
+    (F1 À Vista: a cadeia termina na v13).
     """
     caminho_banco = NOME_DO_BANCO
     migracao_v6 = migracao_v7 = migracao_v8 = migracao_v9 = migracao_v10 = migracao_v11 = None
-    migracao_v12 = None
+    migracao_v12 = migracao_v13 = None
     if not os.path.exists(caminho_banco) or _banco_existente_vazio(caminho_banco):
         criar_tabelas()
         situacao = "criado"
     elif validar_schema_atual(caminho_banco)["ok"]:
         return {"situacao": "atual", "migracao": None, "migracao_v7": None, "migracao_v8": None,
-                "migracao_v9": None, "migracao_v10": None, "migracao_v11": None, "migracao_v12": None}
+                "migracao_v9": None, "migracao_v10": None, "migracao_v11": None, "migracao_v12": None,
+                "migracao_v13": None}
     else:
         if not validar_migracao_v6(caminho_banco)["ok"]:
             migracao_v6 = migrar_schema_v6(caminho_banco)
@@ -2792,9 +3157,10 @@ def preparar_banco():
         migracao_v10 = migrar_schema_v10(caminho_banco)
         migracao_v11 = migrar_schema_v11(caminho_banco)
         migracao_v12 = migrar_schema_v12(caminho_banco)
+        migracao_v13 = migrar_schema_v13(caminho_banco)
         executou = any(m is not None and m["executado"]
                        for m in (migracao_v6, migracao_v7, migracao_v8, migracao_v9, migracao_v10, migracao_v11,
-                                migracao_v12))
+                                migracao_v12, migracao_v13))
         situacao = "migrado" if executou else "atual"
 
     validacao = validar_schema_atual(caminho_banco)
@@ -2802,7 +3168,7 @@ def preparar_banco():
         raise BancoNaoPreparadoError(validacao)
     return {"situacao": situacao, "migracao": migracao_v6, "migracao_v7": migracao_v7,
             "migracao_v8": migracao_v8, "migracao_v9": migracao_v9, "migracao_v10": migracao_v10,
-            "migracao_v11": migracao_v11, "migracao_v12": migracao_v12}
+            "migracao_v11": migracao_v11, "migracao_v12": migracao_v12, "migracao_v13": migracao_v13}
 
 
 # RNF05: PBKDF2-HMAC-SHA256 (stdlib, sem dependência nova) com salt aleatório
@@ -3722,6 +4088,9 @@ def excluir_usuario(pendencia):
         # Sino 6.12 (v11): complementos das contas e séries do usuário, antes delas.
         _apagar_complementos_de_contas(cursor, "usuario_id = ?", (pendencia.usuario_id,))
         _apagar_complementos_de_series(cursor, "usuario_id = ?", (pendencia.usuario_id,))
+        if _tabela_existe(cursor, TABELA_F1_COMPETENCIAS_EXCLUIDAS):  # F1 À Vista (v13): antes das supercontas
+            cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id IN "
+                           "(SELECT id FROM f1_supercontas WHERE usuario_id = ?)", (pendencia.usuario_id,))
         if _tabela_existe(cursor, TABELA_F1_SUPERCONTAS):  # F1 (v12): depois dos vínculos, antes das categorias
             cursor.execute("DELETE FROM f1_supercontas WHERE usuario_id = ?", (pendencia.usuario_id,))
         removidos = {}

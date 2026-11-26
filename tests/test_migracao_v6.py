@@ -187,13 +187,23 @@ class AuxiliaresBancoV6(TesteComBancoTemporario):
         finally:
             conexao.close()
 
-    def assert_schema_v12(self, caminho):
-        """Schema atual (F1, v12): tudo da v11 + as tabelas das Supercontas (com
-        índices e gatilhos) e o gatilho em `contas`, user_version 12."""
-        self.assert_schema_v11(caminho, versao=12)
+    def assert_schema_v12(self, caminho, versao=12):
+        """F1 (v12): tudo da v11 + as tabelas das Supercontas (com índices e gatilhos) e o
+        gatilho em `contas`, com a user_version indicada (na v13, as tabelas com as colunas novas)."""
+        self.assert_schema_v11(caminho, versao=versao)
         conexao = sqlite3.connect(caminho)
         try:
             self.assertEqual(set(db._estados_v12(conexao.cursor()).values()), {"valida"})
+        finally:
+            conexao.close()
+
+    def assert_schema_v13(self, caminho):
+        """Schema atual (F1 À Vista, v13): tudo da v12 + as cinco colunas, o índice das chaves de
+        categoria, a tabela das competências excluídas e o gatilho da modalidade, user_version 13."""
+        self.assert_schema_v12(caminho, versao=13)
+        conexao = sqlite3.connect(caminho)
+        try:
+            self.assertEqual(set(db._estados_v13(conexao.cursor()).values()), {"valida"})
         finally:
             conexao.close()
     def validar_schema_v8(self, caminho):
@@ -306,7 +316,7 @@ class TesteMigracaoV6(AuxiliaresBancoV6):
     # ------------------------------------------------------------------
     def test_banco_novo_ja_nasce_v10_e_migracao_v6_nao_faz_nada(self):
         # Sino 6.10: criar_tabelas() cria o schema atual -- v11 desde a Sino 6.12 --, que contém a v6 a v10.
-        self.assert_schema_v12(self.caminho_banco)
+        self.assert_schema_v13(self.caminho_banco)  # F1 À Vista: v13
         self.assertTrue(db.validar_migracao_v6(self.caminho_banco)["ok"])
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
@@ -319,6 +329,10 @@ class TesteMigracaoV6(AuxiliaresBancoV6):
         self.criar_v5()
         db.migrar_schema_v6(self.caminho_v5)
         db.migrar_schema_v7(self.caminho_v5)
+        # F1 À Vista: a v13 acrescenta `categorias.chave`; o banco migrado segue a cadeia até o schema atual.
+        for migrar in (db.migrar_schema_v8, db.migrar_schema_v9, db.migrar_schema_v10, db.migrar_schema_v11,
+                       db.migrar_schema_v12, db.migrar_schema_v13):
+            migrar(self.caminho_v5)
         for tabela in COLUNAS_V5:
             self.assertEqual(self.colunas(self.caminho_v5, tabela), self.colunas(self.caminho_banco, tabela), tabela)
 

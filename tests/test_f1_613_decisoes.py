@@ -30,8 +30,9 @@ class TestMigracaoV12(TesteSupercontas):
     """F1-01: as tabelas vêm da migração formal v12."""
 
     def test_banco_novo_nasce_v12_e_valido(self):
-        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 12)
-        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, db.VERSAO_SCHEMA_V12)
+        # F1 À Vista: o banco novo nasce no schema atual, a v13 (que contém a v12).
+        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 13)
+        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, db.VERSAO_SCHEMA_V13)
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
     def test_v11_com_dados_recebe_a_v12_com_backup_e_dados_preservados(self):
@@ -55,9 +56,21 @@ class TestMigracaoV12(TesteSupercontas):
         self.assertTrue(db._verificar_integridade_backup(resultado["backup"]))
         self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 12)
         self.assertEqual({t: self.consultar(f"SELECT * FROM {t} ORDER BY 1") for t in antes}, antes)
-        self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
+        # F1 À Vista: o schema atual é a v13; o banco que acabou de receber a v12 é conferido pela
+        # validação da própria v12 e segue para a v13.
+        conexao = sqlite3.connect(self.caminho_banco)
+        try:
+            self.assertTrue(db._verificar_schema_v12(conexao.cursor())["ok"])
+        finally:
+            conexao.close()
         self.assertEqual(db.migrar_schema_v12(self.caminho_banco),
                          {"executado": False, "motivo": "já migrado", "backup": None})
+        self.assertTrue(db.migrar_schema_v13(self.caminho_banco)["executado"])
+        self.assertEqual({t: self.consultar(f"SELECT * FROM {t} ORDER BY 1") for t in antes if t != "categorias"},
+                         {t: v for t, v in antes.items() if t != "categorias"})
+        self.assertEqual(self.consultar("SELECT id, usuario_id, nome, icone, cor FROM categorias ORDER BY 1"),
+                         antes["categorias"])  # + a coluna `chave`, vazia
+        self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
     def test_versao_anterior_a_v11_e_recusada(self):
         self.executar("PRAGMA user_version = 10")

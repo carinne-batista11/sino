@@ -187,9 +187,21 @@ class TesteComBancoTemporario(unittest.TestCase):
         return linhas[0][0]
 
 
+def remover_objetos_v13(executar):
+    """F1 À Vista (v13): o banco dos testes nasce v13; para montar um banco v12, tira os objetos
+    da v13 (gatilho, tabela, índice e as cinco colunas), na ordem que o SQLite exige para
+    DROP COLUMN (sem gatilho nem índice que use a coluna)."""
+    executar(f"DROP TRIGGER IF EXISTS {db.GATILHO_F1_MODALIDADE}")
+    executar(f"DROP TABLE IF EXISTS {db.TABELA_F1_COMPETENCIAS_EXCLUIDAS}")
+    executar(f"DROP INDEX IF EXISTS {db.INDICE_CATEGORIAS_CHAVE}")
+    for tabela, coluna, _, _ in reversed(db.COLUNAS_V13):
+        executar(f"ALTER TABLE {tabela} DROP COLUMN {coluna}")
+
+
 def remover_objetos_v12(executar):
-    """F1 (v12): o banco dos testes nasce v12; para montar um banco de versão anterior,
-    tira os objetos da v12 (gatilhos, índices e tabelas das Supercontas) antes dos da v11."""
+    """F1 (v12): o banco dos testes nasce v13 (F1 À Vista); para montar um banco de versão anterior,
+    tira os objetos da v13 e os da v12 (gatilhos, índices e tabelas das Supercontas) antes dos da v11."""
+    remover_objetos_v13(executar)
     executar(f"DROP TRIGGER IF EXISTS {db.GATILHO_F1_CONTAS}")
     for tabela in reversed(list(db.DDL_V12)):
         executar(f"DROP TABLE IF EXISTS {tabela}")

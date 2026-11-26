@@ -931,9 +931,11 @@ def criar_superconta(usuario_id, nome, total, data_vencimento, categoria_id=None
     dia = int(data_vencimento[8:10])
 
     def operacao(cursor):
+        # v13 (E1): a competência inicial é a da primeira fatura (modalidade: crédito, o padrão).
         cursor.execute(
-            "INSERT INTO f1_supercontas (usuario_id, nome, dia_vencimento, categoria_id, descricao) "
-            "VALUES (?, ?, ?, ?, ?)", (usuario_id, nome, dia, categoria_id, descricao))
+            "INSERT INTO f1_supercontas (usuario_id, nome, dia_vencimento, categoria_id, descricao, "
+            "competencia_inicial) VALUES (?, ?, ?, ?, ?, ?)",
+            (usuario_id, nome, dia, categoria_id, descricao, competencia_de(data_vencimento)))
         superconta_id = cursor.lastrowid
         _criar_fatura(cursor, superconta_id, competencia_de(data_vencimento), total)
         _sincronizar(cursor, superconta_id)
@@ -1305,6 +1307,8 @@ def excluir_superconta(superconta_id, competencia, escopo):
             f"(SELECT COUNT(*) {_DE_LANCAMENTOS})", (superconta_id, superconta_id)).fetchone()[0]
         if restam == 0:
             cursor.execute("DELETE FROM f1_lancamentos_series WHERE superconta_id = ?", (superconta_id,))
+            # v13 (E1): vínculos antes da superconta (sem ON DELETE CASCADE).
+            cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id = ?", (superconta_id,))
             cursor.execute("DELETE FROM f1_supercontas WHERE id = ?", (superconta_id,))
 
     _executar(operacao)
