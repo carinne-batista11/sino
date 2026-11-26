@@ -90,6 +90,14 @@ class FaturaNaoEncontradaError(SupercontaError):
         super().__init__("Não há fatura neste mês.")
 
 
+class ForaDoPeriodoError(SupercontaError):
+    """E3 (D10 e permanência, 26/11/2026): lançamento, total ou exclusão fora do período da superconta --
+    antes da competência inicial ou a partir da competência final (encerramento)."""
+
+    def __init__(self, mensagem):
+        super().__init__(mensagem)
+
+
 class LancamentoNaoEncontradoError(SupercontaError):
     def __init__(self):
         super().__init__("Compra não encontrada.")
@@ -558,6 +566,12 @@ def _sincronizar(cursor, superconta_id):
     for competencia in lancamentos:
         if competencia not in faturas:
             faturas[competencia] = (_criar_fatura(cursor, superconta_id, competencia), None)
+    # E3 (decisão complementar): em crédito, um registro anterior à competência inicial a recua (a inicial é
+    # sempre a primeira competência conhecida, a regra da migração v13). A À Vista nunca chega aqui com
+    # registro anterior (recusado em _exigir_no_periodo).
+    if faturas:
+        cursor.execute("UPDATE f1_supercontas SET competencia_inicial = ? WHERE id = ? AND competencia_inicial > ?",
+                       (min(faturas), superconta_id, min(faturas)))
     for competencia, (conta_id, informado) in sorted(faturas.items()):
         total_lancamentos, quantidade = lancamentos.get(competencia, (0, 0))
         # Estimativa SEM nenhuma compra e sem registros de pagamento sai. Com compras de
@@ -569,6 +583,9 @@ def _sincronizar(cursor, superconta_id):
         cursor.execute("UPDATE contas SET nome = ? WHERE id = ?", (nome, conta_id))
         valor = informado if informado is not None else _reais(_centavos(total_lancamentos))
         _atualizar_valor_da_fatura(cursor, conta_id, valor)
+        # D09 (E3): uma competência excluída que voltou a ter registro (fatura) é reativada.
+        cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id = ? AND competencia = ?",
+                       (superconta_id, competencia))
 
 
 def sincronizar(superconta_id):
@@ -594,13 +611,101 @@ def _simulacao():
 # ------------------------------------------------------------------
 def obter_superconta(superconta_id):
     linha = _ler(lambda cursor: cursor.execute(
-        "SELECT usuario_id, nome, dia_vencimento, categoria_id, descricao FROM f1_supercontas WHERE id = ?",
-        (superconta_id,)).fetchone())
+        "SELECT usuario_id, nome, dia_vencimento, categoria_id, descricao, modalidade, competencia_inicial, "
+        "competencia_final FROM f1_supercontas WHERE id = ?", (superconta_id,)).fetchone())
     if linha is None:
         raise SupercontaNaoEncontradaError()
-    usuario_id, nome, dia, categoria_id, descricao = linha
+    usuario_id, nome, dia, categoria_id, descricao, modalidade, inicial, final = linha
     return {"id": superconta_id, "usuario_id": usuario_id, "nome": nome, "dia_vencimento": dia,
-            "categoria_id": categoria_id, "descricao": descricao}
+            "categoria_id": categoria_id, "descricao": descricao, "modalidade": modalidade,
+            "competencia_inicial": inicial, "competencia_final": final}
+
+
+# ------------------------------------------------------------------
+#  E3 (26/11/2026): permanência da superconta entre competências (D01, D02, D08-D10)
+#
+#  A superconta existe de `competencia_inicial` até antes de `competencia_final` (vazia =
+#  sem fim), menos as competências excluídas por "Somente este mês". Num mês do período sem
+#  fatura, ela aparece com R$ 0,00 e "Sem compras" (linha montada na hora: nada é gravado,
+#  nada entra em totais, indicadores ou gráficos). Qualquer fatura ou lançamento novo numa
+#  competência excluída a reativa (D09, em `_sincronizar`).
+# ------------------------------------------------------------------
+def _periodo(cursor, superconta_id):
+    """(inicial, final ou None, {competências excluídas})."""
+    linha = cursor.execute("SELECT competencia_inicial, competencia_final FROM f1_supercontas WHERE id = ?",
+                           (superconta_id,)).fetchone()
+    if linha is None:
+        raise SupercontaNaoEncontradaError()
+    excluidas = {c for (c,) in cursor.execute(
+        "SELECT competencia FROM f1_competencias_excluidas WHERE superconta_id = ?", (superconta_id,)).fetchall()}
+    return linha[0], linha[1], excluidas
+
+
+def _no_periodo(inicial, final, competencia):
+    return competencia >= inicial and (final is None or competencia < final)
+
+
+def periodo_da_superconta(superconta_id):
+    """{inicial, final, ultima (a última competência ativa, ou None sem encerramento), excluidas}."""
+    inicial, final, excluidas = _ler(lambda cursor: _periodo(cursor, superconta_id))
+    return {"inicial": inicial, "final": final, "ultima": somar_meses(final, -1) if final else None,
+            "excluidas": sorted(excluidas)}
+
+
+def situacao_da_competencia(superconta_id, competencia):
+    """"antes_do_inicio", "encerrada" (a partir da final), "excluida" ou "ativa"."""
+    _validar_competencia(competencia)
+    inicial, final, excluidas = _ler(lambda cursor: _periodo(cursor, superconta_id))
+    if competencia < inicial:
+        return "antes_do_inicio"
+    if final is not None and competencia >= final:
+        return "encerrada"
+    return "excluida" if competencia in excluidas else "ativa"
+
+
+def linhas_sem_fatura(usuario_id, competencia):
+    """D02/D08: as supercontas do usuário ATIVAS em `competencia` (no período e não excluídas) e sem
+    fatura nesse mês, como linhas de Início montadas na hora: valor 0, status "sem_compras", sem
+    vencimento exibido (`data_vencimento` só ordena a lista) e `virtual` True. Nada é gravado."""
+    _validar_competencia(competencia)
+
+    def consulta(cursor):
+        return cursor.execute(
+            """
+            SELECT s.id, s.nome, s.dia_vencimento, s.categoria_id, s.modalidade FROM f1_supercontas s
+            WHERE s.usuario_id = ? AND s.competencia_inicial <= ?
+              AND (s.competencia_final IS NULL OR ? < s.competencia_final)
+              AND NOT EXISTS (SELECT 1 FROM f1_competencias_excluidas e
+                              WHERE e.superconta_id = s.id AND e.competencia = ?)
+              AND NOT EXISTS (SELECT 1 FROM f1_faturas f WHERE f.superconta_id = s.id AND f.competencia = ?)
+            ORDER BY s.nome, s.id
+            """, (usuario_id, competencia, competencia, competencia, competencia)).fetchall()
+
+    return [{"id": None, "virtual": True, "superconta": True, "superconta_id": sid, "competencia": competencia,
+             "nome": nome, "valor": 0.0, "status": "sem_compras", "categoria_id": categoria_id,
+             "modalidade": modalidade, "serie_id": None, "data_vencimento": data_da_fatura(dia, competencia),
+             "estimativa": False, "conciliacao_pendente": False, "pago_parcialmente": False,
+             "valor_pendente": False, "total_pago": 0.0, "saldo": 0.0, "descricao": None}
+            for sid, nome, dia, categoria_id, modalidade in _ler(consulta)]
+
+
+def _exigir_no_periodo(cursor, superconta_id, competencias, sem_termino=False):
+    """D10/permanência: nada antes da competência inicial; com encerramento, nada a partir da final
+    (inclusive recorrência sem término, que passaria dela). ForaDoPeriodoError, sem gravar nada."""
+    inicial, final, _ = _periodo(cursor, superconta_id)
+    competencias = sorted(competencias)
+    # Em crédito, um lançamento anterior recua a competência inicial (_sincronizar), como a F1 sempre
+    # permitiu (compras e parcelas anteriores à primeira fatura); só a À Vista recusa (a inicial é escolhida
+    # na criação e as compras ficam na competência, D06).
+    modalidade = cursor.execute("SELECT modalidade FROM f1_supercontas WHERE id = ?", (superconta_id,)).fetchone()[0]
+    if competencias and competencias[0] < inicial and modalidade == "avista":
+        raise ForaDoPeriodoError(f"Esta superconta começa em {_nome_da_competencia(inicial)}: não há faturas "
+                                 "antes disso.")
+    if final is not None and (sem_termino or (competencias and competencias[-1] >= final)):
+        raise ForaDoPeriodoError(
+            f"Esta superconta foi encerrada a partir de {_nome_da_competencia(final)}. "
+            + (f"Escolha um término até {_nome_da_competencia(somar_meses(final, -1))}." if sem_termino else
+               f"Os lançamentos precisam ficar até {_nome_da_competencia(somar_meses(final, -1))}."))
 
 
 def fatura_da_conta(conta_id):
@@ -656,7 +761,11 @@ def obter_fatura(superconta_id, competencia):
         conta_id, informado, valor, status, data_pagamento, data_vencimento = fatura
         total = _centavos(valor)
     em_aberto = status != "pago"
-    if status == "pendente" and data_vencimento < db.date.today().isoformat():
+    if fatura is None:
+        # E3 (D02): mês sem fatura = "Sem compras" (nunca pendente nem atrasado). `data_vencimento` continua
+        # a prevista (contexto do formulário de compra), mas a tela não a mostra como vencimento.
+        status = "sem_compras"
+    elif status == "pendente" and data_vencimento < db.date.today().isoformat():
         status = "atrasado"
     estimativa = informado is None
     excedente = 0 if estimativa else max(0, total_lancamentos - _centavos(informado))
@@ -677,7 +786,7 @@ def obter_fatura(superconta_id, competencia):
     sem_termino = [r for r in recorrentes if r["termino"] is None]
     return {
         "superconta_id": superconta_id, "nome": nome, "dia_vencimento": dia, "descricao": descricao,
-        "competencia": competencia, "existe": fatura is not None, "conta_id": conta_id,
+        "competencia": competencia, "existe": fatura is not None, "sem_compras": fatura is None, "conta_id": conta_id,
         "data_vencimento": data_vencimento, "status": status, "data_pagamento": data_pagamento,
         "total_informado": informado, "estimativa": estimativa,
         "total": _reais(total), "detalhado": _reais(detalhado),
@@ -949,6 +1058,7 @@ def criar_superconta(usuario_id, nome, total, data_vencimento, *, descricao=None
 
 def _definir_total(cursor, superconta_id, competencia, total):
     _dados_superconta(cursor, superconta_id)
+    _exigir_no_periodo(cursor, superconta_id, [competencia])  # E3
     lancamentos = _total_de_lancamentos(cursor, superconta_id, competencia)
     if _centavos(total) < _centavos(lancamentos):
         raise TotalMenorQueLancamentosError(_reais(_centavos(lancamentos)))
@@ -1053,6 +1163,7 @@ def definir_nao_detalhado(superconta_id, competencia, valor):
                 despesas = _centavos(total)
             else:
                 detalhado = _centavos(total)
+        _exigir_no_periodo(cursor, superconta_id, [competencia])  # E3
         if _centavos(valor) < despesas:
             raise NaoDetalhadoMenorQueDespesasError(_reais(despesas))
         novo_total = _reais(detalhado + _centavos(valor))
@@ -1242,7 +1353,13 @@ def consequencias_exclusao(superconta_id, competencia, escopo):
         protegidas = [comp for (comp, conta_id) in cursor.execute(
             f"SELECT competencia, conta_id FROM f1_faturas WHERE superconta_id = ? AND competencia {operador}",
             (superconta_id, *parametros)).fetchall() if _tem_registros_de_pagamento(cursor, conta_id)]
+        inicial, final, excluidas = _periodo(cursor, superconta_id)
         return {"faturas": len(faturas), "faturas_com_pagamentos": com_pagamentos,
+                # E3 (D01/D10): "em_diante" encerra a superconta a partir do mês (competência final); a
+                # partir da competência inicial, ela sai inteira. "somente" tira o mês de Início.
+                "encerra": escopo == "em_diante" and competencia > inicial,
+                "apaga_superconta": escopo == "em_diante" and competencia <= inicial,
+                "ja_excluida": competencia in excluidas, "no_periodo": _no_periodo(inicial, final, competencia),
                 "valor_pago": _reais(pagamentos), "lancamentos": lancamentos, "parcelas": parcelas,
                 "faturas_anteriores_preservadas": anteriores,
                 # D5: faturas protegidas no alcance -> a exclusão é recusada por inteiro (definitivo).
@@ -1273,6 +1390,15 @@ def excluir_superconta(superconta_id, competencia, escopo):
     alcance -> HistoricoProtegidoError, nada é excluído (sem exclusão parcial).
     C3 (13/11/2026), recusa definitiva (ExclusaoPendenteDeAutorizacaoError): "somente" com parcela.
     Tudo numa transação (F1-16: exclusão definitiva).
+
+    E3 (D01/D10, permanência): vale também para mês sem fatura do período.
+      * "somente": apaga os registros do mês e grava a competência em
+        f1_competencias_excluidas (a superconta sai de Início nesse mês; um registro
+        novo a reativa -- D09). A superconta nunca some por ficar vazia.
+      * "em_diante": apaga dali em diante, interrompe TODAS as séries da superconta
+        antes do mês e grava a competência final (encerramento: nada é lançado a
+        partir dela). A partir da competência inicial, a superconta sai inteira.
+    Mês fora do período (antes da inicial ou já encerrado): ForaDoPeriodoError.
     """
     _validar_competencia(competencia)
     operador, parametros = _alcance(competencia, escopo)
@@ -1286,8 +1412,10 @@ def excluir_superconta(superconta_id, competencia, escopo):
         raise ExclusaoPendenteDeAutorizacaoError(consequencias["pendente"])
 
     def operacao(cursor):
-        if _fatura(cursor, superconta_id, competencia) is None:
-            raise FaturaNaoEncontradaError()
+        inicial, final, _ = _periodo(cursor, superconta_id)
+        if not _no_periodo(inicial, final, competencia):
+            raise ForaDoPeriodoError(f"{_nome_da_competencia(competencia).capitalize()} está fora do período desta "
+                                     "superconta.")
         ids = [i for (i,) in cursor.execute(
             f"SELECT c.id {_DE_LANCAMENTOS} AND substr(c.data_vencimento, 1, 7) {operador}",
             (superconta_id, *parametros)).fetchall()]
@@ -1299,20 +1427,38 @@ def excluir_superconta(superconta_id, competencia, escopo):
             for serie_id in series:  # nada além do mês pode ser gerado depois
                 cursor.execute("UPDATE series_recorrencia SET ativa = 0 WHERE id = ?", (serie_id,))
                 _parar_serie_na_ultima(cursor, serie_id)
+            # E3 (D10): as demais séries da superconta (sem ocorrência no alcance ainda) também param antes
+            # do mês, para a geração sob demanda nunca passar do encerramento.
+            cursor.execute(
+                "UPDATE series_recorrencia SET data_termino = ? WHERE id IN (SELECT serie_id FROM "
+                "f1_lancamentos_series WHERE superconta_id = ?) AND (data_termino IS NULL OR data_termino >= ?)",
+                (somar_meses(competencia, -1), superconta_id, competencia))
         faturas = [i for (i,) in cursor.execute(
             f"SELECT conta_id FROM f1_faturas WHERE superconta_id = ? AND competencia {operador}",
             (superconta_id, *parametros)).fetchall()]
         db._apagar_complementos_de_contas(cursor, f"id IN ({','.join('?' * len(faturas))})", faturas)
         cursor.execute(f"DELETE FROM contas WHERE id IN ({','.join('?' * len(faturas))})", faturas)
         _sincronizar(cursor, superconta_id)
+        if escopo == "somente":
+            cursor.execute("INSERT OR IGNORE INTO f1_competencias_excluidas (superconta_id, competencia) "
+                           "VALUES (?, ?)", (superconta_id, competencia))
+            return
+        cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id = ? AND competencia >= ?",
+                       (superconta_id, competencia))
+        if competencia > inicial:
+            cursor.execute("UPDATE f1_supercontas SET competencia_final = ? WHERE id = ?",
+                           (competencia, superconta_id))
+            return
+        # A partir da competência inicial: nada fica (não há registros antes dela) e a superconta sai inteira.
         restam = cursor.execute(
             f"SELECT (SELECT COUNT(*) FROM f1_faturas WHERE superconta_id = ?) + "
             f"(SELECT COUNT(*) {_DE_LANCAMENTOS})", (superconta_id, superconta_id)).fetchone()[0]
-        if restam == 0:
-            cursor.execute("DELETE FROM f1_lancamentos_series WHERE superconta_id = ?", (superconta_id,))
-            # v13 (E1): vínculos antes da superconta (sem ON DELETE CASCADE).
-            cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id = ?", (superconta_id,))
-            cursor.execute("DELETE FROM f1_supercontas WHERE id = ?", (superconta_id,))
+        if restam:
+            raise ValorInvalidoError("Há registros antes da competência inicial; nada foi excluído.")
+        cursor.execute("DELETE FROM f1_lancamentos_series WHERE superconta_id = ?", (superconta_id,))
+        # v13 (E1): vínculos antes da superconta (sem ON DELETE CASCADE).
+        cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id = ?", (superconta_id,))
+        cursor.execute("DELETE FROM f1_supercontas WHERE id = ?", (superconta_id,))
 
     _executar(operacao)
 
@@ -1431,6 +1577,8 @@ def planejar_compra(superconta_id, valor, tipo, primeira_competencia, parcelas=N
         _, _, dia = _dados_superconta(cursor, superconta_id)
         ocorrencias = _ocorrencias_da_compra(dia, valor, tipo, primeira_competencia, valores_parcelas, termino,
                                              variavel)
+        _exigir_no_periodo(cursor, superconta_id, [c for c, _ in ocorrencias],
+                           sem_termino=tipo in ("mensal", "anual") and termino is None)
         return _plano(cursor, superconta_id, ocorrencias, modo)
 
     faturas = _ler(consulta)
@@ -1515,9 +1663,12 @@ def criar_lancamento(superconta_id, nome, valor, tipo, primeira_competencia, cat
     def operacao(cursor):
         usuario_id, _, dia = _dados_superconta(cursor, superconta_id)
         data_vencimento = data_da_fatura(dia, primeira_competencia)
+        ocorrencias = _ocorrencias_da_compra(dia, valor, tipo, primeira_competencia, valores_parcelas,
+                                             termino, variavel)
+        # E3 (D10): nada antes da competência inicial nem a partir do encerramento.
+        _exigir_no_periodo(cursor, superconta_id, [c for c, _ in ocorrencias],
+                           sem_termino=tipo in ("mensal", "anual") and termino is None)
         if modo == "detalhar":  # D4: recusa antes de criar qualquer linha, pelas regras do plano
-            ocorrencias = _ocorrencias_da_compra(dia, valor, tipo, primeira_competencia, valores_parcelas,
-                                                 termino, variavel)
             sem_espaco = _faturas_sem_espaco(_plano(cursor, superconta_id, ocorrencias, modo))
             if sem_espaco:
                 raise DetalhamentoAcimaDoDisponivelError(sem_espaco)

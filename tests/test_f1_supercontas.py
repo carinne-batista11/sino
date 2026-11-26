@@ -792,28 +792,43 @@ class TestExclusaoPorCompetencia(TesteSupercontas):
         self.assertEqual(self.consultar("PRAGMA foreign_key_check"), [])
 
     def test_superconta_continua_enquanto_restar_fatura(self):
+        # E3 (D01, permanência): a superconta não some por ficar vazia. "Este mês em diante" encerra (competência
+        # final); "Somente este mês" só tira o mês; a partir da competência inicial, ela sai inteira.
         supercontas.excluir_superconta(self.nubank, "2026-10", "em_diante")
-        self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_supercontas")[0][0], 1)
+        self.assertEqual(self.consultar("SELECT competencia_final FROM f1_supercontas"), [("2026-10",)])
         supercontas.excluir_superconta(self.nubank, "2026-09", "somente")
-        self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_supercontas")[0][0], 0)
+        self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_supercontas")[0][0], 1)  # antes: 0 (sumia)
+        self.assertEqual(self.consultar("SELECT competencia FROM f1_competencias_excluidas"), [("2026-09",)])
+        self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_faturas")[0][0], 0)
+        supercontas.excluir_superconta(self.nubank, "2026-09", "em_diante")
+        for tabela in ("f1_supercontas", "f1_competencias_excluidas", "f1_faturas", "f1_lancamentos"):
+            self.assertEqual(self.consultar(f"SELECT COUNT(*) FROM {tabela}")[0][0], 0, tabela)
 
     def test_consequencias(self):
         self.assertEqual(supercontas.consequencias_exclusao(self.nubank, "2026-10", "somente"), {
             "faturas": 1, "faturas_com_pagamentos": 0, "valor_pago": 0.0, "lancamentos": 2, "parcelas": 1,
             "faturas_anteriores_preservadas": 1, "protegidas": [],
+            # E3 (D01/D10)
+            "encerra": False, "apaga_superconta": False, "ja_excluida": False, "no_periodo": True,
             "pendente": "a fatura tem parcela de compra parcelada."})
         c = supercontas.consequencias_exclusao(self.nubank, "2026-10", "em_diante")
         self.assertEqual((c["faturas"], c["faturas_com_pagamentos"], c["parcelas"], c["faturas_anteriores_preservadas"],
-                          c["pendente"]), (12, 0, 3, 1, None))
+                          c["pendente"], c["encerra"], c["apaga_superconta"]), (12, 0, 3, 1, None, True, False))
+        c = supercontas.consequencias_exclusao(self.nubank, "2026-09", "em_diante")
+        self.assertEqual((c["encerra"], c["apaga_superconta"]), (False, True))
 
     def test_escopo_e_competencia_validos(self):
         for escopo in ("tudo", None):
             with self.subTest(escopo=escopo), self.assertRaises(supercontas.ValorInvalidoError):
                 supercontas.excluir_superconta(self.nubank, "2026-10", escopo)
-        with self.assertRaises(supercontas.FaturaNaoEncontradaError):
-            supercontas.excluir_superconta(self.nubank, "2030-01", "somente")
+        # E3 (D01): mês do período sem fatura também se exclui (só sai de Início); fora do período, recusa.
+        with self.assertRaises(supercontas.ForaDoPeriodoError):
+            supercontas.excluir_superconta(self.nubank, "2026-08", "somente")  # antes da competência inicial
         self.assertFalse(hasattr(supercontas, "excluir_historico"))
         self.assertEqual(len(self.competencias()), 13)
+        supercontas.excluir_superconta(self.nubank, "2030-01", "somente")
+        self.assertEqual(len(self.competencias()), 13)
+        self.assertEqual(supercontas.situacao_da_competencia(self.nubank, "2030-01"), "excluida")
 
     def test_contas_comuns_nao_sao_tocadas(self):
         comum = db.criar_conta_unica(self.usuario, "Luz", 100.0, "2026-11-10")

@@ -184,10 +184,12 @@ class TestInicioEDetalhes(TesteF1Interface):
         self.assertEqual(self.por_data(pagina, "f1_competencia").value, "Fatura de outubro de 2026")
         self.assertIn("Estimativa: soma das compras previstas", self.textos(pagina))
         self.assertEqual(self.por_data(pagina, "f1_total_da_fatura").value, "R$ 140,00")
-        for _ in range(2):
-            self.clicar(pagina, self.por_data(pagina, "f1_fatura_anterior"))
-        self.assertEqual(self.por_data(pagina, "f1_competencia").value, "Fatura de agosto de 2026")
-        self.assertIsNotNone(self.por_data(pagina, "f1_sem_fatura"))
+        self.clicar(pagina, self.por_data(pagina, "f1_fatura_anterior"))
+        self.assertEqual(self.por_data(pagina, "f1_competencia").value, "Fatura de setembro de 2026")
+        # F1 À Vista, E3 (D08): a navegação começa na competência inicial (antes: ia a agosto, sem fatura).
+        self.assertTrue(self.por_data(pagina, "f1_fatura_anterior").disabled)
+        self.clicar(pagina, self.por_data(pagina, "f1_fatura_anterior"))
+        self.assertEqual(self.por_data(pagina, "f1_competencia").value, "Fatura de setembro de 2026")
         self.assertIsNotNone(self.por_data(pagina, "f1_adicionar_compra"))
 
     def test_navegar_em_inicio_gera_as_compras_recorrentes(self):
@@ -789,14 +791,18 @@ class TestRefinamentoDetalhes(TesteF1Interface):
         self.assertFalse(self.dialogo(pagina).scrollable)   # altura pelo conteúdo
 
     def test_mes_sem_fatura_oferece_a_mais_proxima(self):
+        # F1 À Vista, E3 (D02/D08): substitui "Não há fatura ... Ir para <mês>". Antes da competência inicial a
+        # navegação não vai; num mês do período sem fatura, o cartão "Sem compras" (R$ 0,00) com Adicionar compra.
         pagina = self.abrir()
+        supercontas.excluir_lancamento(self.streaming, "em_diante")  # outubro passa a ter só a parcela da TV
+        supercontas.cancelar_parcelada(supercontas.obter_fatura(self.sc, "2026-10")["lancamentos"][0]["id"])
         self.abrir_detalhes(pagina)
-        self.clicar(pagina, self.por_data(pagina, "f1_fatura_anterior"))
-        self.assertIn("Não há fatura em agosto de 2026. A primeira fatura desta superconta é a de setembro de 2026. "
-                      "Uma compra registrada para este mês cria a fatura.",
-                      self.textos(pagina, self.por_data(pagina, "f1_sem_fatura")))
-        self.clicar(pagina, self.por_data(pagina, "f1_ir_para_fatura_proxima"))
-        self.assertEqual(self.por_data(pagina, "f1_competencia").value, "Fatura de setembro de 2026")
+        self.clicar(pagina, self.por_data(pagina, "f1_proxima_fatura"))
+        self.assertEqual(self.por_data(pagina, "f1_competencia").value, "Fatura de outubro de 2026")
+        self.assertEqual(self.textos(pagina, self.por_data(pagina, "f1_sem_fatura")), ["Nenhuma compra em outubro de 2026."])
+        self.assertIn("Sem compras", self.textos(pagina, self.por_data(pagina, "f1_status_sem_compras")))
+        self.assertIsNone(self.por_data(pagina, "f1_ir_para_fatura_proxima"))
+        self.assertIsNotNone(self.por_data(pagina, "f1_adicionar_compra"))
 
     def test_revisar_as_compras_abre_a_lista(self):
         pagina = self.abrir()

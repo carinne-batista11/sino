@@ -2916,7 +2916,8 @@ def _dados_v13_invalidos(cursor):
     pagamento e chave são limitados pelos CHECKs; a unicidade da chave, pelo índice):
     competência inicial obrigatória (AAAA-MM); final vazia ou AAAA-MM posterior à inicial; forma
     de pagamento só em compra de superconta à vista; competência excluída AAAA-MM, de superconta
-    existente e dentro do período dela (da inicial até antes da final)."""
+    existente e dentro do período dela (da inicial até antes da final); E3: faturas também dentro
+    do período."""
     consultas = (
         f"""SELECT COUNT(*) FROM f1_supercontas
             WHERE {_nao_e_competencia('competencia_inicial')}
@@ -2928,6 +2929,14 @@ def _dados_v13_invalidos(cursor):
             WHERE s.id IS NULL OR {_nao_e_competencia('e.competencia')}
                OR e.competencia < s.competencia_inicial
                OR (s.competencia_final IS NOT NULL AND e.competencia >= s.competencia_final)""",
+        # E3 (26/11/2026; ressalva 2 da E1): nenhuma fatura fora do período da superconta.
+        # (Só nas supercontas com período válido: as de período inválido já contam na primeira consulta.)
+        f"""SELECT COUNT(*) FROM f1_faturas f JOIN f1_supercontas s ON s.id = f.superconta_id
+            WHERE NOT {_nao_e_competencia('s.competencia_inicial')}
+              AND (s.competencia_final IS NULL OR (NOT {_nao_e_competencia('s.competencia_final')}
+                                                   AND s.competencia_final > s.competencia_inicial))
+              AND (f.competencia < s.competencia_inicial
+                   OR (s.competencia_final IS NOT NULL AND f.competencia >= s.competencia_final))""",
     )
     return sum(cursor.execute(sql).fetchone()[0] for sql in consultas)
 

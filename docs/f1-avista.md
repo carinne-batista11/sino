@@ -154,3 +154,59 @@ iguais em todos os meses. Segunda inicialização sem gravação. SHA `9250228d�
    interface (página simulada); a verificação na interface real fica para a sua validação ou para a E6.
 4. **Banco pessoal:** já tem "Cartão de crédito" (id 7, sem uso); com a E2 integrada ela seria marcada na
    primeira inicialização. Nada foi feito nele.
+
+## 6. E3 — permanência, exclusões e reativações (26/11/2026)
+
+Feita sob a autorização de continuidade autônoma de 26/11. Sem nova versão de schema (usa
+`competencia_inicial`, `competencia_final` e `f1_competencias_excluidas` da v13).
+
+**Regras implementadas** (`database/supercontas.py`, bloco "E3"):
+- **Período:** a superconta existe de `competencia_inicial` até antes de `competencia_final` (vazia = sem
+  fim), menos as competências excluídas. `periodo_da_superconta`, `situacao_da_competencia`
+  ("antes_do_inicio", "ativa", "excluida", "encerrada").
+- **Permanência (D02):** `linhas_sem_fatura(usuario, competência)` monta na hora as linhas das supercontas
+  ativas e sem fatura no mês: R$ 0,00, status "sem_compras", sem vencimento exibido. Nada é gravado; nada
+  entra em totais, indicadores, "próximas", "em atraso" nem gráficos. `obter_fatura` de um mês sem fatura tem
+  status "sem_compras" (nunca pendente/atrasado).
+- **"Somente este mês" (D01):** apaga os registros do mês (D5 e C3 como antes), grava a competência em
+  `f1_competencias_excluidas` e tira a superconta de Início nesse mês. Vale também para mês vazio. Repetir não
+  muda nada. A superconta nunca some por ficar vazia (a autoexclusão saiu).
+- **Reativação (D09):** em `_sincronizar`, toda competência que volta a ter fatura (qualquer compra, parcela,
+  ocorrência gerada ou total informado) sai de `f1_competencias_excluidas`.
+- **"Este mês em diante" (D01/D10):** apaga dali em diante (D5 como antes), interrompe as séries do alcance e
+  limita o término de TODAS as séries da superconta ao mês anterior, grava `competencia_final` e apaga as
+  marcas de exclusão a partir dele. A partir da competência inicial, a superconta sai inteira.
+- **Encerramento (D10):** compras, parcelas, recorrências (sem término ou com término além) e total
+  informado a partir da competência final são recusados (`ForaDoPeriodoError`, com o mês limite na mensagem);
+  a prévia (`planejar_compra`) recusa igual. Exclusão fora do período também.
+- **Validação:** `_dados_v13_invalidos` passa a acusar fatura fora do período (ressalva 2 da E1).
+
+**Interface** (`backend/main.py`):
+- Início: as linhas "Sem compras" entram só na lista do mês, depois do cálculo dos totais; sem os botões de
+  pagamento e de edição; o toque abre os Detalhes do mês. Mês excluído: a superconta não aparece.
+- Detalhes: navegação limitada ao período (setas desativadas na competência inicial e na última ativa); mês
+  sem fatura (ou excluído) mostra "Sem compras", R$ 0,00, Categoria, Descrição, "Nenhuma compra em …",
+  Adicionar compra e Excluir (sem vencimento, pagamentos nem Editar); no mês excluído, um aviso explica que a
+  superconta não aparece em Início até um novo registro. O "Não há fatura … Ir para …" saiu.
+- Diálogo de exclusão: explica que "Somente este mês" tira a superconta de Início no mês e que "Este mês em
+  diante" a encerra (ou a exclui inteira, a partir da competência inicial).
+
+**Banco fictício:** nenhuma alteração necessária; validação OK; as 3 supercontas começam em 2026-11, sem
+encerramento; "teste D4" passa a aparecer como "Sem compras" nos meses sem fatura
+(`provas/e3_20261126/conferencia_ficticio.json`).
+
+### Decisões complementares da E3 (autônomas; para sua validação)
+
+| # | Contradição ou lacuna | Alternativas | Adotada e por quê | Impacto |
+|---|---|---|---|---|
+| E3-1 | Ressalva 2 da E1 previa recusar lançamentos antes da competência inicial, mas a F1 sempre permitiu compras e parcelas anteriores à primeira fatura (17 testes dependem disso). | (a) recusar; (b) recuar a inicial. | (b) em crédito: um registro anterior recua a inicial (a mesma regra da migração: a primeira competência conhecida). Na À Vista, recusa (a inicial é escolhida e a compra fica no mês, D06). | Nenhum comportamento da F1 perdido; a navegação começa no registro mais antigo. |
+| E3-2 | D02 não diz se as linhas "Sem compras" entram em Ver status, próximas e em atraso. | incluir ou não. | Só na lista "Suas contas" de Início: as outras listas são de status/vencimento, e o mês vazio não tem nenhum. | Totais e alertas intactos. |
+| E3-3 | Editar superconta depende de uma fatura (total e vencimento do mês). | oferecer Editar no mês vazio ou não. | Não oferecer no mês vazio de crédito; nome e descrição se editam num mês com fatura. (Na À Vista, E5 trata.) | Menos ações no mês vazio. |
+| E3-4 | D09 + geração sob demanda: um mês excluído além do horizonte gerado de uma recorrência sem término volta a ter a ocorrência quando a navegação chega lá. | impedir a geração ou reativar. | Reativar: D09 diz que recorrências reativam e que parcelas/ocorrências nunca são puladas. | O mês volta a aparecer com a ocorrência. |
+| E3-5 | D10 exige recusar lançamentos além da final, mas séries sem ocorrência no alcance continuariam gerando. | limitar só as do alcance ou todas. | Todas as séries da superconta passam a terminar no mês anterior ao encerramento. | A geração nunca passa do encerramento. |
+
+**Verificado nesta etapa:** o cenário "8 de 10 pagas, 'Este mês em diante' a partir da 9ª" (confirmado em
+25/11) — permitido, 9ª e 10ª excluídas, pagamentos intactos, numeração original "8 de 10" nos Detalhes.
+
+**Testes:** `tests/test_f1_avista_e3_permanencia.py` (28) e 5 testes atualizados para a regra nova (lista em
+`notas/RELATORIO_E3.md`).

@@ -6553,11 +6553,24 @@ def main(page: ft.Page):
             dias_delta = (data_venc - date.today()).days
             # F1: a linha de uma superconta é a fatura do mês; abre os Detalhes da
             # superconta, e o lápis, Editar superconta.
-            f1 = f1_dados_da_linha(conta) if conta.get("superconta") else None
+            # E3 (D02): mês sem fatura -> linha montada na hora (`virtual`): R$ 0,00, "Sem compras", sem
+            # vencimento e sem os botões de pagamento e de edição; o toque abre os Detalhes do mês.
+            virtual = bool(conta.get("virtual"))
+            if virtual:
+                acao_rapida_pagamento = acao_editar = False
+                categoria_sc = f1_categorias().get(conta["categoria_id"])
+                f1 = {"superconta_id": conta["superconta_id"], "competencia": conta["competencia"],
+                      "categoria": categoria_sc["nome"] if categoria_sc else None,
+                      "categoria_completa": categoria_sc, "compras_com_valor_pendente": 0}
+            else:
+                f1 = f1_dados_da_linha(conta) if conta.get("superconta") else None
             if f1 is not None:
                 nome_categoria, categoria = f1["categoria"], f1["categoria_completa"]
 
-            if conta["status"] == "pago":
+            if conta["status"] == "sem_compras":
+                cor, rotulo_status = cores.texto_secundario, "Sem compras"
+                frase = None
+            elif conta["status"] == "pago":
                 cor, rotulo_status = cores.status_pago, "Pago"
                 frase = None
             elif conta["status"] == "atrasado":
@@ -6841,14 +6854,18 @@ def main(page: ft.Page):
             else:
                 banner_semana.visible = False
 
+            # F1 À Vista, E3 (D02/D08): as supercontas ativas neste mês e sem fatura entram SÓ na lista exibida
+            # (R$ 0,00, "Sem compras"), depois dos totais e indicadores acima -- nada é somado nem gravado.
+            sem_fatura = supercontas.linhas_sem_fatura(usuario_atual["id"], ano_mes)
+
             # v7.0 5.43 (M2, U1): "sem contas" pelos dados atuais, depois da
             # geração sob demanda acima; nunca por uma marca de primeiro acesso.
-            sem_contas = not database.usuario_tem_contas(usuario_atual["id"])
+            sem_contas = not database.usuario_tem_contas(usuario_atual["id"]) and not sem_fatura
             construir_bloco_atrasadas(database.listar_contas_atrasadas(usuario_atual["id"]), sem_contas=sem_contas)
 
             # RF05/5.15 (Etapa 3): TODAS as contas do mês (sem o antigo corte
             # em 5), na rolagem normal da página (`conteudo`); ordem mantida.
-            contas_ordenadas = ordenar_contas_do_mes(contas_mes)
+            contas_ordenadas = ordenar_contas_do_mes(contas_mes + sem_fatura)
 
             lista_contas.controls.clear()
             if not contas_ordenadas and not sem_contas:   # U2: só a orientação basta
@@ -9983,6 +10000,63 @@ def main(page: ft.Page):
     # --------------------------------------------------------------
     f1_estado = {"compras_recolhidas": False}
 
+    def f1_mostrar_mes_sem_compras(sc, f, competencia, mes_inicio, categorias, categoria, largo, topo,
+                                   adicionar_compra):
+        """E3 (D02/D08): competência do período sem fatura -- R$ 0,00, "Sem compras", sem vencimento e sem
+        pagamentos, com "Adicionar compra" e a exclusão. Numa competência excluída ("Somente este mês"), o
+        mesmo cartão e o aviso de que a superconta não aparece em Início nesse mês até um novo registro (D09)."""
+        mes = f1_nome_competencia(competencia).lower()
+        excluida = supercontas.situacao_da_competencia(sc["id"], competencia) == "excluida"
+        chip = ft.Container(
+            bgcolor=ft.Colors.with_opacity(0.12, cores.texto_secundario), border_radius=10,
+            padding=ft.Padding(14, 10, 14, 10), data="f1_status_sem_compras",
+            content=ft.Text("Sem compras", size=14, weight=ft.FontWeight.BOLD, color=cores.texto_principal))
+
+        def cartao(icone, rotulo, valor, data=None, largura_total=False, cor_valor=None, complemento=None):
+            texto_rotulo = ft.Text(rotulo, size=14, color=cores.texto_secundario)
+            conteudo = [ft.Text(valor, size=17, weight=ft.FontWeight.BOLD, color=cor_valor or cores.texto_principal)]
+            if complemento:
+                conteudo.append(ft.Text(complemento, size=12, color=cores.texto_secundario))
+            textos = (ft.Row(expand=True, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                ft.Container(width=LARGURA_ROTULO_DETALHES, content=texto_rotulo),
+                ft.Column(expand=True, spacing=2, controls=conteudo)]) if largo
+                else ft.Column(expand=True, spacing=2, controls=[texto_rotulo, *conteudo]))
+            return ft.Container(
+                col={"xs": 12} if largura_total else {"xs": 12, "lg": 6}, data=data, bgcolor=cores.fundo_card,
+                border=ft.Border.all(1, cores.borda_suave), border_radius=12, padding=14,
+                content=ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                               controls=[f1_circulo(icone), textos]))
+
+        grade = ft.ResponsiveRow(spacing=12, run_spacing=12, data="f1_grade_sem_compras", controls=[
+            cartao(ft.Icons.PAYMENTS_OUTLINED, "Valor total da fatura", formatar_moeda(0), data="f1_cartao_total",
+                   complemento="Sem compras neste mês"),
+            cartao(ft.Icons.FOLDER_OUTLINED, "Categoria", categoria["nome"], data="f1_cartao_categoria",
+                   cor_valor=cores.texto_sem_categoria if categoria["sem_categoria"] else None),
+            cartao(ft.Icons.NOTES, "Descrição", sc["descricao"] or TEXTO_SEM_DESCRICAO, largura_total=True,
+                   cor_valor=None if sc["descricao"] else cores.texto_secundario),
+        ])
+        avisos = []
+        if excluida:
+            avisos.append(f1_aviso(
+                f"{mes.capitalize()} foi excluído desta superconta: ela não aparece em Início neste mês. "
+                "Uma compra registrada aqui volta a mostrá-la.", data="f1_aviso_mes_excluido"))
+        compras = ft.Container(
+            data="f1_compras_relacionadas", bgcolor=cores.fundo_card, border=ft.Border.all(1, cores.borda_suave),
+            border_radius=12, padding=14,
+            content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                ft.Text("Compras relacionadas", size=17, weight=ft.FontWeight.BOLD, color=cores.texto_principal,
+                        data="f1_titulo_compras"),
+                ft.Text(f"Nenhuma compra em {mes}.", size=13, color=cores.texto_secundario, data="f1_sem_fatura"),
+                ft.OutlinedButton(content="Adicionar compra", icon=ft.Icons.ADD, data="f1_adicionar_compra",
+                                  on_click=lambda e: adicionar_compra(),
+                                  style=ft.ButtonStyle(color=cores.acao_primaria))]))
+        botoes = ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=16, controls=[
+            ft.Button(content="Excluir", icon=ft.Icons.DELETE_OUTLINE, width=140, bgcolor=cores.acao_destrutiva,
+                      color=cores.texto_sobre_acao, data="f1_excluir_superconta",
+                      on_click=lambda e: f1_excluir_superconta(sc["id"], competencia, sc["nome"], mes_inicio))])
+        f1_exibir_detalhes(sc["id"], competencia, mes_inicio, [
+            *topo, ft.Row(controls=[chip]), *avisos, grade, compras, ft.Divider(color=cores.divisor), botoes], largo)
+
     def mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio=None):
         """Detalhes da superconta numa competência (decisões 7 e 8): padrão dos
         Detalhes de conta comum da 6.11 + navegação entre faturas, compras
@@ -9997,6 +10071,13 @@ def main(page: ft.Page):
         except supercontas.SupercontaNaoEncontradaError:
             mostrar_tela_principal(mes_inicio)
             return
+        # E3 (D08/D10): a navegação vai da competência inicial até a última ativa (com encerramento); um mês
+        # fora desse período abre o limite mais próximo.
+        periodo = supercontas.periodo_da_superconta(superconta_id)
+        if competencia < periodo["inicial"]:
+            competencia = periodo["inicial"]
+        elif periodo["ultima"] and competencia > periodo["ultima"]:
+            competencia = periodo["ultima"]
         f = supercontas.obter_fatura(superconta_id, competencia)
         categorias = f1_categorias()
         categoria = identificacao_categoria(categorias.get(sc["categoria_id"]))
@@ -10043,14 +10124,20 @@ def main(page: ft.Page):
         ])
 
         # --- Navegação entre faturas (decisão 7) -------------------------
+        sem_anterior = competencia <= periodo["inicial"]
+        sem_proxima = periodo["ultima"] is not None and competencia >= periodo["ultima"]
         navegacao = ft.Row(alignment=ft.MainAxisAlignment.CENTER, data="f1_navegacao_faturas", controls=[
             ft.IconButton(icon=icone_com_nome(ft.Icons.CHEVRON_LEFT, "Fatura anterior", cores.texto_secundario, 22),
                           icon_size=22, icon_color=cores.texto_secundario, data="f1_fatura_anterior",
+                          disabled=sem_anterior, opacity=OPACIDADE_DESATIVADO if sem_anterior else 1.0,
+                          tooltip="Primeira competência desta superconta" if sem_anterior else None,
                           on_click=lambda e: ir(-1)),
             ft.Text(f"Fatura de {f1_nome_competencia(competencia).lower()}", size=15, weight=ft.FontWeight.BOLD,
                     color=cores.texto_principal, data="f1_competencia"),
             ft.IconButton(icon=icone_com_nome(ft.Icons.CHEVRON_RIGHT, "Próxima fatura", cores.texto_secundario, 22),
                           icon_size=22, icon_color=cores.texto_secundario, data="f1_proxima_fatura",
+                          disabled=sem_proxima, opacity=OPACIDADE_DESATIVADO if sem_proxima else 1.0,
+                          tooltip="Superconta encerrada depois desta competência" if sem_proxima else None,
                           on_click=lambda e: ir(1)),
         ])
         cabecalho = ft.Row(controls=[
@@ -10059,35 +10146,8 @@ def main(page: ft.Page):
         ])
 
         if not f["existe"]:
-            existentes = supercontas.competencias_com_fatura(superconta_id)
-            mes = f1_nome_competencia(competencia).lower()
-            if not existentes:
-                texto = f"Não há fatura em {mes}."
-            elif competencia < existentes[0]:
-                texto = (f"Não há fatura em {mes}. A primeira fatura desta superconta é a de "
-                         f"{f1_nome_competencia(existentes[0]).lower()}.")
-            elif competencia > existentes[-1]:
-                texto = (f"Não há fatura em {mes}. A última fatura registrada até agora é a de "
-                         f"{f1_nome_competencia(existentes[-1]).lower()}.")
-            else:
-                texto = f"Não há fatura em {mes}: nenhuma compra e nenhum total foram registrados para este mês."
-            texto += " Uma compra registrada para este mês cria a fatura."
-            acoes = [ft.OutlinedButton(content="Adicionar compra", icon=ft.Icons.ADD, data="f1_adicionar_compra",
-                                       on_click=lambda e: adicionar_compra(),
-                                       style=ft.ButtonStyle(color=cores.acao_primaria))]
-            if existentes:
-                proxima = min(existentes, key=lambda c: (abs((int(c[:4]) * 12 + int(c[5:])) -
-                                                            (int(competencia[:4]) * 12 + int(competencia[5:]))), c))
-                acoes.insert(0, ft.OutlinedButton(
-                    content=f"Ir para {f1_nome_competencia(proxima).lower()}", icon=ft.Icons.EVENT_OUTLINED,
-                    data="f1_ir_para_fatura_proxima", style=ft.ButtonStyle(color=cores.acao_primaria),
-                    on_click=lambda e, c=proxima: mostrar_detalhes_superconta(superconta_id, c, mes_inicio)))
-            corpo = [
-                f1_aviso(texto, data="f1_sem_fatura"),
-                ft.Row(alignment=ft.MainAxisAlignment.CENTER, wrap=True, spacing=10, run_spacing=8, controls=acoes),
-            ]
-            f1_exibir_detalhes(superconta_id, competencia, mes_inicio,
-                               [cabecalho, identificacao, navegacao, *corpo], largo)
+            f1_mostrar_mes_sem_compras(sc, f, competencia, mes_inicio, categorias, categoria, largo,
+                                       [cabecalho, identificacao, navegacao], adicionar_compra)
             return
 
         situacao = supercontas.situacao_da_fatura(superconta_id, competencia)
@@ -10628,11 +10688,20 @@ def main(page: ft.Page):
             return (f"{c['faturas']} {'fatura' if c['faturas'] == 1 else 'faturas'} e {c['lancamentos']} "
                     f"{'lançamento' if c['lancamentos'] == 1 else 'lançamentos'}")
 
+        # E3 (D01/D10): "Somente este mês" tira a superconta de Início neste mês; "Este mês em diante" a encerra
+        # (ou, a partir da competência inicial, exclui a superconta inteira).
+        if em_diante["apaga_superconta"]:
+            frase_em_diante = f"exclui a superconta inteira ({quantos(em_diante)})."
+        else:
+            frase_em_diante = (f"encerra a superconta a partir de {mes}: {quantos(em_diante)} são excluídos e "
+                               "nada pode ser lançado depois.")
         textos = [
             ft.Text(f"Escolha o que excluir de '{nome}'. As faturas anteriores a {mes} continuam como estão.",
                     color=cores.texto_principal),
-            ft.Text(f"Somente este mês: {quantos(so_este)}.", size=13, color=cores.texto_secundario),
-            ft.Text(f"Este mês em diante: {quantos(em_diante)}.", size=13, color=cores.texto_secundario),
+            ft.Text(f"Somente este mês: {quantos(so_este)}; a superconta deixa de aparecer em Início em {mes}.",
+                    size=13, color=cores.texto_secundario, data="f1_efeito_excluir_somente"),
+            ft.Text(f"Este mês em diante: {frase_em_diante}", size=13, color=cores.texto_secundario,
+                    data="f1_efeito_excluir_em_diante"),
         ]
         # D5 (13/11/2026): alcance com fatura com pagamentos registrados (ativos ou estornados) -> a opção
         # aparece com o motivo e sem botão (recusa definitiva, nada é excluído). "Somente este mês" com
