@@ -5,6 +5,65 @@ Política de Privacidade. Regras completas na
 [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) e, para as entregas a partir da
 Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 
+## Sino 6.14 — Supercontas, categorias padrão e Gráfico (versão candidata, 28/11/2026)
+
+**Versão candidata, ainda não implantada nem publicada** (sem etiqueta). Foi integrada na branch `integracao/sino-6.14` e aprovada pela autora na conferência visual com uma cópia migrada do banco pessoal. A migração real do banco pessoal, a implantação e a publicação dependem de autorização própria. Detalhes no anexo [sino-6.14.md](sino-6.14.md) e na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md), seção 5.57.
+
+**Funcionalidades e telas**
+
+- **Superconta Em crédito:**
+  - agrupa compras numa fatura por mês, com o total estimado ou informado ("Compras não detalhadas");
+  - compras únicas, recorrentes (com "Valor pendente" nas variáveis) e parceladas, com categoria própria ou herdada;
+  - pagamentos integrais e parciais, estorno e histórico, pelas regras da 6.10;
+  - exclusões por mês ("Somente este mês" e "Este mês em diante").
+- **Superconta À vista** (nova):
+  - agrupa despesas já pagas (Débito, Pix ou Dinheiro) por mês, com o total igual à soma das compras, sempre "Pago" e sem registro de pagamento;
+  - a data da compra fica dentro do mês e nunca no futuro;
+  - excluir uma compra é definitivo e não tem estorno.
+- **Permanência:**
+  - um mês sem compras mostra R$ 0,00 e "Sem compras", sem entrar nos totais;
+  - "Somente este mês" tira a superconta de Início naquele mês, até um novo registro;
+  - "Este mês em diante" encerra a superconta.
+- **Nova conta → Superconta:** abre a Nova superconta, com À vista | Em crédito e Voltar. Na À vista, os campos ficam numa grade 2 × 2.
+- **Categorias padrão "Cartão de crédito" e "Compras à vista":**
+  - sempre presentes e atribuídas automaticamente às supercontas;
+  - protegidas (nome, ícone e cor fixos, sem exclusão) e com o nome reservado;
+  - fora do limite de 30 e dos seletores das contas comuns;
+  - uma conta que já está numa delas continua com ela ao ser editada;
+  - na tela Categorias, aparecem primeiro, com um cadeado.
+- **Paleta:** 32 cores (entram fúcsia e marrom). As cores já gravadas não mudam.
+- **Início e Detalhes:** o calendário da criação abre no mês exibido em Início; as compras usam o ícone da categoria; "Valor pendente" fica numa linha só.
+- **Gráfico:**
+  - painel único "Gastos por categoria", com a rosca e a lista de todas as categorias (valor, percentual e barra);
+  - "Evolução dos gastos" em largura total;
+  - dica ao passar o mouse ou tocar numa fatia;
+  - rolagem própria na lista.
+  - Sai o "Comparativo por categoria". Cálculos sem mudança.
+
+**Banco de dados**
+
+- Passa da versão **11** para a **13**: v12 com as tabelas das Supercontas e v13 com as modalidades, a permanência e as categorias padrão.
+- As duas migrações são aditivas, com backup antes de cada uma e numa transação única.
+- Uma falha desfaz a transação em curso. A recuperação integral é feita pela cópia de proteção.
+- A **Sino 6.13.1 não abre o banco atualizado**: recusa sem gravar.
+- A futura migração dos Comprovantes passa à **v14**.
+
+**Testes e validação**
+
+- **Ensaios de migração sobre cópias do banco pessoal** (28/11/2026):
+  - dados preservados linha a linha e consultas idênticas às da 6.13.1;
+  - segunda abertura sem gravação;
+  - falhas simuladas na v12, na v13 e nas categorias padrão, com recuperação integral comprovada pelo SHA-256;
+  - restauração e recusa segura da 6.13.1.
+  - Um ensaio interrompido por queda de energia foi refeito em pasta nova.
+- **"Cartão de crédito":** nenhuma conta antiga nessa categoria no banco pessoal. Num ensaio com contas fictícias, a categoria foi preservada em todas as edições.
+- **Conferência visual com dados reais:** aprovada pela autora numa cópia migrada (28/11/2026).
+- **Testes automáticos:** 2.825 aprovados no protótipo encerrado. A validação final da integração é registrada à parte.
+
+**O que não muda:** as regras das contas comuns, os cálculos e totais, a autenticação, o serviço de e-mails, os Termos de Uso e a Política de Privacidade.
+
+**Continua pendente:** os itens C4–C7, O-1 a O-5, M04 e M05 da F1; as pendências da 6.13 e da 6.12; o leitor de tela não testado.
+
 ## Sino 6.13.1 — manutenção da suíte de testes e cores explícitas (12/11/2026)
 
 **Publicada no GitHub em 12/11/2026** (etiqueta `sino-6.13.1`). Versão de correção da 6.13, sem funcionalidade nova. Detalhes no anexo [sino-6.13.1.md](sino-6.13.1.md).
