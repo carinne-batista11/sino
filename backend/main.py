@@ -9108,7 +9108,7 @@ def main(page: ft.Page):
     #  TELA DE NOVA CONTA
     # ======================================================
     # ======================================================
-    #  F1 EXPERIMENTAL — SUPERCONTAS (não faz parte do Sino oficial)
+    #  F1 — SUPERCONTAS (desenvolvida em ambiente isolado; integrada na Sino 6.14)
     #
     #  Detalhes da superconta, Editar superconta, Registrar compra, Editar
     #  compra e diálogos (exclusão por competência, parcelas futuras, excedente,
