@@ -1,8 +1,8 @@
 """
-Comparativo por categoria (ERS v7.0, 5.48, M7; Sino 6.9, E12).
+Base comum de "Gastos por categoria" (Sino 6.9, E12, F3-A; GR01, 27/11/2026).
 
-F3-A: base comum da rosca de "Gastos por categoria" e do futuro comparativo
--- `main.distribuicao_por_categoria` (nomes, totais, ordem de RF22 e cores
+`main.distribuicao_por_categoria`, usada pela rosca e pela lista do Gráfico
+-- (nomes, totais, ordem de RF22 e cores
 de exibição, com o cinza de "Sem categoria" do tema). Função pura e
 consultas sobre um banco temporário; nenhuma janela é aberta.
 """
@@ -89,106 +89,6 @@ class TestDistribuicaoPorCategoria(unittest.TestCase):
         uma_vez = main.distribuicao_por_categoria(itens, {}, CINZA)
         duas_vezes = main.distribuicao_por_categoria(uma_vez, {}, CINZA)
         self.assertEqual(duas_vezes, uma_vez)
-
-
-FAMILIA = "👨‍👩‍👧"                  # um grafema (sequência com ZWJ)
-ZALGO = "".join(c + ("̴̵" if c != " " else "") for c in "Zalgo com marcas")
-
-
-class TestLarguraDoComparativo(unittest.TestCase):
-    """F6 (D1): W = (T + L) / 2 + margem; heurística, não garantia universal."""
-
-    def test_formula_com_nomes_curtos_e_longos(self):
-        # Curto: o mínimo de 100 px prevalece; + 4 px de padding de cada lado.
-        self.assertEqual(main.largura_do_rotulo(30.0, 30.0, 60.0), 108.0)
-        # Longo em duas linhas: (T + L) / 2 + 2 = (200 + 80) / 2 + 2 = 142 -> 150.
-        self.assertEqual(main.largura_do_rotulo(200.0, 80.0, 60.0), 150.0)
-        # Uma palavra só (T = L): cabe numa linha.
-        self.assertEqual(main.largura_do_rotulo(220.0, 220.0, 60.0), 230.0)
-        # Valor mais largo que o nome: valor + 4.
-        self.assertEqual(main.largura_do_rotulo(50.0, 50.0, 150.0), 162.0)
-
-    def test_palavras_do_nome(self):
-        self.assertEqual(main.palavras_do_nome("Mãe, família  e combinados"), ["Mãe,", "família", "e", "combinados"])
-        self.assertEqual(main.palavras_do_nome("Água/luz/gás-internet"), ["Água/luz/gás-internet"])
-        self.assertEqual(main.palavras_do_nome(FAMILIA * 3), [FAMILIA * 3])
-
-    def test_estimativa_conta_grafemas(self):
-        # O emoji de família conta 1 grafema, e não 5 pontos de código.
-        self.assertEqual(main.largura_estimada_do_rotulo(FAMILIA * 30, "R$ 1,00"),
-                         main.largura_estimada_do_rotulo("W" * 30, "R$ 1,00"))
-        self.assertEqual(main.largura_estimada_do_rotulo(ZALGO, "R$ 1,00"),
-                         main.largura_estimada_do_rotulo("Zalgo com marcas", "R$ 1,00"))
-        # 30 grafemas: 30 x 1,3 x 12 / 2 + 2 = 236 -> + 8 = 244.
-        self.assertEqual(main.largura_estimada_do_rotulo("a" * 30, "R$ 1,00"), 244.0)
-        self.assertEqual(main.largura_estimada_do_rotulo("Casa", "R$ 1,00"), 108.0)   # mínimo
-
-    def test_chaves_de_medicao(self):
-        distribuicao = main.distribuicao_por_categoria(
-            [item(1, "Mãe e família", 95.0), item(None, "Sem categoria", 1234567890123.45)], {}, CINZA)
-        self.assertEqual(main.chaves_de_medicao_do_comparativo(distribuicao), {
-            ("nome", "Mãe e família"), ("palavra", "Mãe"), ("palavra", "e"), ("palavra", "família"),
-            ("valor", "R$ 95,00"), ("nome", "Sem categoria"), ("palavra", "Sem"), ("palavra", "categoria"),
-            ("valor", "R$ 1.234.567.890.123,45")})
-
-    def test_geometria_estimada_ate_todas_as_medidas(self):
-        distribuicao = main.distribuicao_por_categoria([item(1, "Casa", 10.0)], {}, CINZA)
-        parcial = {("nome", "Casa"): (30.0, 16.0)}
-        geo = main.geometria_do_comparativo(distribuicao, parcial)
-        self.assertFalse(geo["medida"])
-        self.assertEqual(geo["larguras_rotulo"], [main.largura_estimada_do_rotulo("Casa", "R$ 10,00")])
-        self.assertEqual((geo["altura_rotulos"], geo["altura_valor"]), (48 + 5, 18))   # + 5 acima do rótulo
-        completas = {**parcial, ("palavra", "Casa"): (30.0, 16.0), ("valor", "R$ 10,00"): (55.0, 17.0)}
-        geo = main.geometria_do_comparativo(distribuicao, completas)
-        self.assertTrue(geo["medida"])
-        self.assertEqual((geo["larguras_rotulo"], geo["larguras_grupo"]), ([108.0], [120.0]))
-        self.assertEqual((geo["inicios"], geo["largura_total"]), ([0.0], 120.0))
-        self.assertEqual((geo["altura_rotulos"], geo["altura_valor"]), (48 + 5, 17.0))
-
-    def test_geometria_com_largura_por_categoria_e_posicoes_acumuladas(self):  # Sino 6.9, F7-A2
-        distribuicao = main.distribuicao_por_categoria(
-            [item(1, "Casa", 10.0), item(2, ZALGO, 5.0), item(None, "Sem categoria", 1.0)], {}, CINZA)
-        medidas = {chave: (40.0, 16.0) for chave in main.chaves_de_medicao_do_comparativo(distribuicao)}
-        medidas[("nome", ZALGO)] = (260.0, 24.0)       # marcas combinadas: linha mais alta
-        medidas[("palavra", "Z\u0334\u0335a\u0334\u0335l\u0334\u0335g\u0334\u0335o\u0334\u0335")] = (70.0, 24.0)
-        geo = main.geometria_do_comparativo(distribuicao, medidas)
-        longa = main.largura_do_rotulo(260.0, 70.0, 40.0)
-        # Cada categoria com a SUA largura (a do Zalgo não alarga as outras).
-        self.assertEqual(geo["larguras_rotulo"], [108.0, longa, 108.0])
-        self.assertEqual(geo["larguras_grupo"], [120.0, round(longa + 12, 1), 120.0])
-        self.assertEqual(geo["inicios"], [0.0, 120.0, round(120.0 + longa + 12, 1)])
-        self.assertEqual(geo["largura_total"], round(240.0 + longa + 12, 1))
-        self.assertEqual(geo["altura_rotulos"], 2 * 24 + 8 + 5)   # a linha mais alta vale para todos
-
-    def test_geometria_sem_dados(self):
-        geo = main.geometria_do_comparativo([], {})
-        self.assertTrue(geo["medida"])          # nada a medir
-        self.assertEqual((geo["larguras_rotulo"], geo["inicios"], geo["largura_total"], geo["altura_rotulos"]),
-                         ([], [], 0.0, 48 + 5))
-
-
-class TestDeslocamentoParaMostrar(unittest.TestCase):
-    """Rolagem híbrida (F7-A2): menor deslocamento que mostra o botão inteiro."""
-
-    def test_botao_inteiro_nao_rola(self):
-        self.assertIsNone(main.deslocamento_para_mostrar(100, 208, 0, 300))
-        self.assertIsNone(main.deslocamento_para_mostrar(100, 208, 100, 108))     # exato
-        self.assertIsNone(main.deslocamento_para_mostrar(100.3, 208.4, 100.7, 108))   # tolerância de 0,5 px
-
-    def test_botao_a_direita_alinha_o_fim(self):
-        self.assertEqual(main.deslocamento_para_mostrar(500, 608, 0, 300), 308)
-        self.assertEqual(main.deslocamento_para_mostrar(250, 358, 0, 300), 58)   # parcialmente visível
-
-    def test_botao_a_esquerda_alinha_o_inicio(self):
-        self.assertEqual(main.deslocamento_para_mostrar(100, 208, 400, 300), 100)
-        self.assertEqual(main.deslocamento_para_mostrar(6, 114, 50, 300), 6)
-
-    def test_largura_visivel_desconhecida(self):
-        self.assertIsNone(main.deslocamento_para_mostrar(500, 608, 0, None))      # não dá para saber: não rola
-        self.assertEqual(main.deslocamento_para_mostrar(100, 208, 400, None), 100)   # começa antes: alinha o início
-
-    def test_nunca_negativo(self):
-        self.assertEqual(main.deslocamento_para_mostrar(-3, 105, 50, 300), 0.0)
 
 
 class TestDistribuicaoComConsultas(TesteComBancoTemporario):

@@ -392,7 +392,7 @@ comparação com o período anterior; navegação inferior.
 
 | # | Questão | Adotada | Motivo e impacto |
 |---|---|---|---|
-| GR-1 | "Outras" na rosca | Removido: uma fatia por categoria. | A dica identifica cada fatia; com "Outras", fatia e linha não corresponderiam. A função `legenda_compacta` (e seus testes) fica no código, sem uso pela tela. |
+| GR-1 | "Outras" na rosca | Removido: uma fatia por categoria. | A dica identifica cada fatia; com "Outras", fatia e linha não corresponderiam. A função `legenda_compacta` (e seus testes) ficou no código, sem uso pela tela, até a limpeza da §13. |
 | GR-2 | "Ver todas as categorias" | Removido. | A lista rolável já mostra todas; o diálogo seria redundante. |
 | GR-3 | "Sem categoria" na ordem | Sempre por último (RF22), mesmo que o valor seja maior que o de outras. | "Preservar a apresentação do agrupamento Sem categoria"; é a regra vigente desde a 5.25. |
 | GR-4 | Percentual muito pequeno | "< 0,1%" quando o valor existe mas arredondaria para 0% (`percentual_da_categoria`); categoria só com pendentes: "—" e barra vazia (como antes). | "0%" sugeria gasto nulo. Demais percentuais com o formato de sempre (5.28). |
@@ -418,9 +418,66 @@ comparação com o período anterior; navegação inferior.
   categoria, rolagem horizontal híbrida e foco). O que continua valendo deles foi reescrito sobre a lista
   (dados/ordem/cores da rosca, totais do mês e do ano, escala comum, sumiço sem contas, muitas categorias, nomes
   longos, valores extremos). As funções puras do comparativo e seus 23 testes (`test_comparativo_categoria.py`)
-  ficam intactos.
+  ficam intactos (até a limpeza da §13: 11 deles são da base comum `distribuicao_por_categoria` e continuam).
 - Atualizados: `test_613_telas_e2_e4_prototipo.py` (disposição, lista completa no lugar de "Outras"/"Ver todas",
   estreito), `test_legibilidade_temas.py` (dica da fatia nas vistas e com contraste verificado; nenhuma subárvore
   ignorada), `test_legibilidade_rnf09.py` (linhas da lista), `test_612_variavel_telas.py` ("Valor pendente" na lista).
 - Cenário de conferência: `iniciar_cenario_categorias.sh` (banco separado, usuária `categorias@exemplo.invalid`).
   Capturas: `provas/refino_20261127/capturas/B*`; cálculos: `provas/refino_20261127/logs/conferencia_calculos.txt`.
+
+## 13. Encerramento do protótipo — aprovações definitivas e limpeza do código sem uso (28/11/2026)
+
+**Aprovações definitivas** (autora, 28/11/2026, depois da conferência visual e dos esclarecimentos técnicos):
+todas as melhorias das Supercontas em Crédito e À Vista; os refinamentos AV01 a AV05; as decisões AF-1 a AF-3; as
+melhorias GR01 a GR04; as decisões GR-1 a GR-9; a remoção dos 27 testes do antigo comparativo (§12), pela
+correspondência de cobertura apresentada. Autorizada a remoção do código que ficou sem uso por causa do GR01.
+Checkpoint de partida: `recuperacao/checkpoint_pre_limpeza_20261128/` (bundle + banco da conferência com os
+registros feitos até 28/11 08:50, SHA `378fe92d…`).
+
+**Critério:** sai só o que (a) era usado pelo comparativo, pela legenda compacta ou pela faixa de medição
+invisível e (b) não tem nenhum uso por funcionalidade vigente — conferido nome a nome em todo o código (`backend/`,
+`database/`, `servidor/`, `frontend/`) e nos testes antes da remoção. Nenhuma mudança de aparência, regra,
+cálculo, banco ou schema; nenhuma refatoração.
+
+### Componentes removidos
+
+| Arquivo | Removido | Por que estava sem uso |
+|---|---|---|
+| `backend/main.py` | `legenda_compacta`, `LEGENDA_COMPACTA_PRINCIPAIS`, `ID_OUTRAS_DA_LEGENDA` | "Outras (N)" saiu da tela (GR-1). |
+| `backend/main.py` | `geometria_do_comparativo`, `deslocamento_para_mostrar` | Colunas e rolagem horizontal híbrida do comparativo (5.48, F6/F7-A2), eliminado no GR01. |
+| `backend/main.py` | `chaves_de_medicao_do_comparativo`, `largura_do_rotulo`, `largura_estimada_do_rotulo`, `palavras_do_nome`, `texto_do_total_da_categoria` | Auxiliares chamadas só pelas duas funções acima. A regra "Valor pendente" da categoria continua na lista do Gráfico (aplicada na própria linha) e testada na tela (`test_612_variavel_telas.py`). |
+| `backend/main.py` | 11 constantes `COMPARATIVO_*` e os comentários da fórmula da largura e da rolagem híbrida | Medidas do comparativo. |
+| `backend/main.py` | `MARCA_MEDICAO_INVISIVEL` | Marca da faixa invisível de medição (DF3), que só o comparativo criava. |
+| `backend/main.py` | Referências ao comparativo em dois comentários (aviso curto do "i") e na docstring de `distribuicao_por_categoria` | Descreviam elementos eliminados. |
+| `backend/cores.py` | Token `grafico_outras` (claro e escuro) | Cor da fatia "Outras", usada só na chamada de `legenda_compacta`. |
+| `tests/test_legibilidade_temas.py` | `e_medicao_invisivel` e a exceção correspondente em `percorrer_com_fundo` | Exceção de contraste da faixa invisível: a varredura agora não ignora nenhuma subárvore. |
+
+**Mantidos** (uso vigente, embora ligados ao comparativo na origem): `distribuicao_por_categoria` e
+`ordenar_distribuicao` (base da rosca e da lista); as regras gerais da varredura de contraste criadas para o
+comparativo (contorno 3:1 das colunas, valores 4,5:1, foco de botão 3:1, aviso) — valem para o gráfico da Evolução,
+botões e avisos (`TestContrasteDoComparativo`: sete testes de regra e um com as vistas reais); `TEXTO_VALOR_PENDENTE`; `limites`.
+**Não tocados** (já estavam sem uso antes do refino do Gráfico; fora do escopo): `layout_gastos_por_categoria`,
+`texto_total_pago`, `TITULO_SUPERCONTA_EM_DESENVOLVIMENTO`, `TEXTO_SUPERCONTA_EM_DESENVOLVIMENTO`.
+
+### Testes removidos (20) e mantidos
+
+| Arquivo | Removidos | Motivo |
+|---|---|---|
+| `test_613_telas_e2_e4_prototipo.py` | `TestLegendaCompacta` (3: até sete sem agrupar, agrupar em "Outras", entrada não alterada) e o auxiliar `item` | Função removida. |
+| `test_comparativo_categoria.py` | `TestLarguraDoComparativo` (7: fórmula, palavras, grafemas, chaves de medição, três de geometria) e `TestDeslocamentoParaMostrar` (5) | Funções removidas. |
+| `test_legibilidade_temas.py` | `TestMedicaoInvisivel` (faixa ignorada, texto visível verificado, faixa visível, faixa na acessibilidade/sem marca) e `test_botao_visivel_marcado_como_medicao_nao_escapa` (5) | Exceção removida. |
+| `test_612_variavel_telas.py` | Duas asserções de `texto_do_total_da_categoria` (o teste `test_valor_do_periodo` continua) | Função removida; regra testada na tela. |
+| `test_grafico.py` | Exclusão da faixa em `percorrer` e a marca na lista do `test_gr01_um_painel_sem_comparativo_separado` | Marca removida (o teste continua conferindo que o comparativo, "Outras" e "Ver todas" não voltam). |
+
+Mantido com outro nome: `test_faixa_do_comparativo_no_app` → `test_varredura_percorre_todo_o_grafico` (em
+`TestContrasteDoComparativo`): a varredura de contraste percorre toda a tela do Gráfico. Ficam os 11 testes de
+`distribuicao_por_categoria` em `test_comparativo_categoria.py` (8 de função pura e 3 com consultas mensais e anuais).
+O nome `test_legenda_compacta_e_detalhamento_completo` (`test_613`) foi mantido: o teste é vigente (lista com todas
+as categorias) e renomeá-lo seria refatoração.
+
+Suíte completa esperada: 2.845 − 20 = 2.825.
+
+**Encerramento:** o desenvolvimento das Supercontas e do refinamento do Gráfico está encerrado no protótipo isolado
+(commit da limpeza, tag `f1-prototipo-encerrado` e checkpoint `recuperacao/checkpoint_encerramento_20261128/`). A
+preparação da migração e da integração oficial aguarda autorização expressa da autora; a migração do banco pessoal,
+a integração e a publicação continuam sem autorização.

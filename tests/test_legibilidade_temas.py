@@ -82,28 +82,14 @@ def fundo_do_botao(botao):
     return cor or None
 
 
-def e_medicao_invisivel(controle):
-    """
-    Sino 6.9 (F6, DF3): faixa técnica de medição do comparativo -- ignorada na
-    varredura SÓ se tiver a marca E opacity 0 E estiver fora da árvore de
-    acessibilidade (Semantics com exclude_semantics). Qualquer outro controle,
-    inclusive uma faixa marcada mas visível, continua sendo verificado.
-    """
-    return (isinstance(controle, ft.Container) and controle.data == main.MARCA_MEDICAO_INVISIVEL
-            and controle.opacity == 0 and isinstance(controle.content, ft.Semantics)
-            and controle.content.exclude_semantics is True)
-
-
 def percorrer_com_fundo(controle, fundo):
     """
     (controle, fundo efetivo) em pré-ordem, combinando os fundos translúcidos.
     O conteúdo de um Button/TextButton com fundo próprio é medido sobre esse
     fundo; o próprio botão continua recebendo o fundo de fora (a verificação
-    do botão combina o `bgcolor` dele sobre esse fundo). A faixa de medição
-    invisível (e_medicao_invisivel) é a única subárvore ignorada.
+    do botão combina o `bgcolor` dele sobre esse fundo). Nenhuma subárvore é
+    ignorada.
     """
-    if e_medicao_invisivel(controle):
-        return
     if isinstance(controle, (ft.Container, ft.AlertDialog, ft.SnackBar)) and controle.bgcolor:
         fundo = cor_solida(controle.bgcolor, fundo)
     yield controle, fundo
@@ -631,75 +617,13 @@ class TestFundoDosBotoes(TesteDeLegibilidade):
         self.assertIn("'Nov'", problemas[0])
 
 
-class TestMedicaoInvisivel(TesteDeLegibilidade):
-    """
-    Sino 6.9 (F6, DF3): só a faixa técnica de medição -- marcada, opacity 0 e
-    fora da acessibilidade -- sai da varredura; texto visível continua medido.
-    Controles montados à mão, no Claro (texto da cor do fundo: 1,00:1).
-    """
-
-    def faixa(self, texto, marca=main.MARCA_MEDICAO_INVISIVEL, opacidade=0, excluir=True):
-        return ft.Container(data=marca, height=0, opacity=opacidade,
-                            content=ft.Semantics(exclude_semantics=excluir, content=ft.Column(controls=[texto])))
-
-    def problemas(self, *controles):
-        raiz = ft.Container(bgcolor=CLARO["fundo_card"], content=ft.Column(controls=list(controles)))
-        return self.problemas_das_vistas([("teste", CLARO, raiz, CLARO["fundo_pagina"])], True)
-
-    def ilegivel(self, valor="Casa"):
-        return ft.Text(valor, color=CLARO["fundo_card"])
-
-    def test_faixa_invisivel_e_ignorada(self):
-        self.assertEqual(self.problemas(self.faixa(self.ilegivel())), [])
-
-    def test_texto_visivel_continua_verificado(self):
-        problemas = self.problemas(self.faixa(ft.Text("Lazer", color=CLARO["texto_principal"])), self.ilegivel())
-        self.assertEqual(len(problemas), 1)
-        self.assertIn("'Casa'", problemas[0])
-
-    def test_faixa_marcada_mas_visivel_nao_e_ignorada(self):
-        for opacidade in (1, 0.5, None):
-            with self.subTest(opacidade=opacidade):
-                problemas = self.problemas(self.faixa(self.ilegivel(), opacidade=opacidade))
-                self.assertEqual(len(problemas), 1)
-                self.assertIn("texto 1.00:1: 'Casa'", problemas[0])
-
-    def test_faixa_na_acessibilidade_ou_sem_marca_nao_e_ignorada(self):
-        for faixa in (self.faixa(self.ilegivel(), excluir=False),
-                      self.faixa(self.ilegivel(), marca=None),
-                      self.faixa(self.ilegivel(), marca="outra")):
-            with self.subTest(marca=faixa.data, excluir=faixa.content.exclude_semantics):
-                self.assertEqual(len(self.problemas(faixa)), 1)
-        # Opacity 0 sem a marca (um aviso escondido, por exemplo) também é verificado.
-        escondido = ft.Container(opacity=0, content=self.ilegivel())
-        self.assertEqual(len(self.problemas(escondido)), 1)
-
-    def test_faixa_do_comparativo_no_app(self):
-        # GR01 (27/11/2026): o comparativo (e com ele a faixa técnica de medição) saiu do Gráfico. A varredura
-        # agora percorre TODA a tela: nenhuma subárvore é ignorada. A regra da faixa continua coberta pelos
-        # testes acima, com controles montados à mão.
-        def arvore(controle):
-            yield controle
-            for filho in filhos(controle):
-                yield from arvore(filho)
-
-        self.popular(self.bia)
-        pagina, _ = self.abrir_app()
-        self.entrar(pagina, "bia@sino.com", "senha5678")
-        self.clicar(pagina, self.clicavel_com_texto(pagina, "Gráfico"))
-        tudo = [c for raiz in pagina.controls for c in arvore(raiz)]
-        faixas = [c for c in tudo if isinstance(c, ft.Container) and c.data == main.MARCA_MEDICAO_INVISIVEL]
-        self.assertEqual(faixas, [])
-        ignorados = {id(c) for c in tudo} - {id(c) for raiz in pagina.controls
-                                             for c, _ in percorrer_com_fundo(raiz, "#000000")}
-        self.assertEqual(ignorados, set())
-
-
 class TestContrasteDoComparativo(TesteDeLegibilidade):
     """
     Sino 6.9 (F8; 5.48): contorno das colunas (3:1), preenchimento decorativo só
     com contorno, valores e rótulos (4,5:1), foco (3:1) e aviso (4,5:1), nos dois
-    temas. Controles montados à mão: a regra precisa ACUSAR cada defeito.
+    temas. Criadas para o antigo comparativo; continuam valendo para todos os
+    gráficos de colunas (Evolução), botões e avisos da varredura. Controles
+    montados à mão: a regra precisa ACUSAR cada defeito.
     """
     PASTEL = "#FFD54F"   # cor de categoria abaixo de 3:1 sobre o cartão do Claro
 
@@ -771,12 +695,22 @@ class TestContrasteDoComparativo(TesteDeLegibilidade):
                 self.assertEqual(self.problemas_das_vistas(vistas(bom), True), [])
                 self.assertEqual(len(self.problemas_das_vistas(vistas(ruim), True)), 1)
 
-    def test_botao_visivel_marcado_como_medicao_nao_escapa(self):
-        botao = ft.TextButton(content=ft.Text("Casa", color="#FFFFFF"), style=ft.ButtonStyle(color="#FFFFFF"))
-        faixa = ft.Container(data=main.MARCA_MEDICAO_INVISIVEL, opacity=1,
-                             content=ft.Semantics(exclude_semantics=True, content=botao))
-        problemas = self.problemas(CLARO, faixa)
-        self.assertEqual(len(problemas), 2)   # o botão e o texto dentro dele
+    def test_varredura_percorre_todo_o_grafico(self):
+        # GR01 (27/11/2026): sem a faixa técnica do antigo comparativo, a varredura percorre TODA a tela
+        # do Gráfico (nenhuma subárvore é ignorada).
+        def arvore(controle):
+            yield controle
+            for filho in filhos(controle):
+                yield from arvore(filho)
+
+        self.popular(self.bia)
+        pagina, _ = self.abrir_app()
+        self.entrar(pagina, "bia@sino.com", "senha5678")
+        self.clicar(pagina, self.clicavel_com_texto(pagina, "Gráfico"))
+        tudo = [c for raiz in pagina.controls for c in arvore(raiz)]
+        ignorados = {id(c) for c in tudo} - {id(c) for raiz in pagina.controls
+                                             for c, _ in percorrer_com_fundo(raiz, "#000000")}
+        self.assertEqual(ignorados, set())
 
     def test_vistas_reais_cobrem_colunas_com_contorno_e_aviso(self):
         # GR01/GR03 (27/11/2026): o comparativo (colunas com contorno e aviso) saiu do Gráfico; a aprovação das

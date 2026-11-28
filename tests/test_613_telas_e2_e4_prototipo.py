@@ -46,11 +46,6 @@ def percorrer(controle):
             yield from percorrer(filho)
 
 
-def item(categoria_id, total, nome=None, pendentes=0):
-    return {"categoria_id": categoria_id, "nome": nome or f"Cat {categoria_id}", "icone": None,
-            "cor": "#64B5F6", "cor_exibicao": "#64B5F6", "total": total, "pendentes": pendentes}
-
-
 # ===================================================================== funções puras
 class TestDisposicoes(unittest.TestCase):
     def test_largura_util_desconta_a_margem_real_da_pagina(self):
@@ -109,37 +104,6 @@ class TestDisposicoes(unittest.TestCase):
         self.assertFalse(estreito["resumo_em_linha"] or estreito["legenda_ao_lado"])
         self.assertTrue(estreito["estreito"])
         self.assertTrue(main.layout_do_grafico(None)["legenda_ao_lado"])
-
-
-class TestLegendaCompacta(unittest.TestCase):
-    def test_ate_sete_categorias_sem_agrupar(self):
-        distribuicao = [item(i, 100 - i) for i in range(1, 8)] + [item(None, 5, "Sem categoria")]
-        itens, agrupadas = main.legenda_compacta(distribuicao, "#C9C2B0")
-        self.assertEqual(itens, distribuicao)
-        self.assertEqual(agrupadas, [])
-
-    def test_mais_de_sete_agrupa_em_outras_sem_perder_nenhuma(self):
-        distribuicao = [item(i, 300.0 - i * 7) for i in range(1, 31)] + [item(None, 42.5, "Sem categoria", 1)]
-        distribuicao[10]["pendentes"] = 2
-        itens, agrupadas = main.legenda_compacta(distribuicao, "#C9C2B0")
-        self.assertEqual([i["categoria_id"] for i in itens], [1, 2, 3, 4, 5, 6, "outras", None])
-        outras = itens[6]
-        self.assertEqual(outras["nome"], "Outras (24)")
-        self.assertEqual(outras["cor_exibicao"], "#C9C2B0")
-        self.assertNotEqual(outras["cor_exibicao"], db.COR_RESERVADA_SEM_CATEGORIA)
-        self.assertAlmostEqual(outras["total"], sum(i["total"] for i in distribuicao[6:30]))
-        self.assertEqual(outras["pendentes"], 2)
-        # Nenhuma categoria se perde: principais + agrupadas = todas com categoria, na mesma ordem.
-        self.assertEqual(itens[:6] + agrupadas, distribuicao[:30])
-        # A soma da legenda compacta é a soma da distribuição.
-        self.assertAlmostEqual(sum(i["total"] for i in itens), sum(i["total"] for i in distribuicao))
-        self.assertEqual(itens[-1]["categoria_id"], None)   # "Sem categoria" sempre à parte e por último
-
-    def test_entrada_nao_e_alterada(self):
-        distribuicao = [item(i, 50.0) for i in range(1, 12)]
-        copia = [dict(i) for i in distribuicao]
-        main.legenda_compacta(distribuicao, "#C9C2B0")
-        self.assertEqual(distribuicao, copia)
 
 
 # ===================================================================== interface
@@ -391,8 +355,7 @@ class TestGrafico(BaseTelas):
 
     def test_legenda_compacta_e_detalhamento_completo(self):
         # GR01 (27/11/2026): a legenda compacta ("Outras" + "Ver todas") e o comparativo foram unificados
-        # numa lista com TODAS as categorias, uma a uma, numa área com rolagem própria (GR04). A função
-        # legenda_compacta continua testada em TestLegendaCompacta; a tela não agrupa mais.
+        # numa lista com TODAS as categorias, uma a uma, numa área com rolagem própria (GR04); a tela não agrupa.
         self.popular_muitas()
         self.abrir()
         inicio, fim = main.intervalo_do_periodo("mensal", 2026, 9)

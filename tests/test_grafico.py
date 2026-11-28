@@ -27,14 +27,7 @@ import main  # noqa: E402
 
 
 def percorrer(controle):
-    """
-    Controles VISÍVEIS da árvore: como test_tela_principal.percorrer, sem a faixa
-    de medição invisível do antigo comparativo (Sino 6.9, F6). GR01 (27/11/2026):
-    o comparativo saiu da tela; a exclusão fica como proteção (nenhuma faixa deve
-    aparecer -- conferido em test_gr01_um_painel_sem_comparativo_separado).
-    """
-    if isinstance(controle, ft.Container) and controle.data == main.MARCA_MEDICAO_INVISIVEL:
-        return
+    """Controles da árvore, como test_tela_principal.percorrer."""
     yield controle
     for atributo in ("controls", "content", "actions"):
         filho = getattr(controle, atributo, None)
@@ -483,8 +476,7 @@ class TestTelaGrafico(TesteComBancoTemporario):
         self.assertIn("Gastos por categoria", textos)
         self.assertNotIn("Comparativo por categoria", textos)
         self.assertFalse([c for c in self.controles() if getattr(c, "data", None) in (
-            "comparativo_por_categoria", "rolagem_do_comparativo", "ver_todas_as_categorias",
-            main.MARCA_MEDICAO_INVISIVEL)])
+            "comparativo_por_categoria", "rolagem_do_comparativo", "ver_todas_as_categorias")])
         self.assertFalse([c for c in self.controles() if isinstance(getattr(c, "data", None), tuple)
                           and c.data[0] in ("rotulo_do_comparativo", "linha_legenda")])
         self.assertEqual(len(self.controles(fch.BarChart)), 1)           # só a evolução

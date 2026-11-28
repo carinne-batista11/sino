@@ -1070,31 +1070,6 @@ def ordenar_distribuicao(itens):
     return com_categoria + [i for i in itens if i["categoria_id"] is None]
 
 
-# 6.13 (E4): legenda compacta de "Gastos por categoria" -- as seis maiores categorias e,
-# quando há mais de sete, as demais somadas num item "Outras (N)". Só apresentação: a
-# soma é das próprias linhas da distribuição (nenhuma regra nova), "Sem categoria"
-# continua sempre à parte e por último, e o detalhamento completo ("Ver todas as
-# categorias") e o comparativo continuam com todas, uma a uma.
-LEGENDA_COMPACTA_PRINCIPAIS = 6
-ID_OUTRAS_DA_LEGENDA = "outras"
-
-
-def legenda_compacta(distribuicao, cor_outras):
-    """(itens da legenda compacta, itens agrupados em "Outras") -- na ordem de RF22."""
-    com_categoria = [i for i in distribuicao if i["categoria_id"] is not None]
-    sem_categoria = [i for i in distribuicao if i["categoria_id"] is None]
-    if len(com_categoria) <= LEGENDA_COMPACTA_PRINCIPAIS + 1:
-        return com_categoria + sem_categoria, []
-    principais, agrupadas = com_categoria[:LEGENDA_COMPACTA_PRINCIPAIS], com_categoria[LEGENDA_COMPACTA_PRINCIPAIS:]
-    outras = {
-        "categoria_id": ID_OUTRAS_DA_LEGENDA, "nome": f"Outras ({len(agrupadas)})", "icone": None,
-        "cor": cor_outras, "cor_exibicao": cor_outras,
-        "total": round(sum(i["total"] for i in agrupadas), 2),
-        "pendentes": sum(i.get("pendentes", 0) for i in agrupadas),
-    }
-    return principais + [outras] + sem_categoria, agrupadas
-
-
 def layout_do_grafico(largura_pagina):
     """
     Disposição da tela Gráfico pela largura útil. GR01/GR02 (27/11/2026): "Gastos por categoria" e
@@ -1179,8 +1154,8 @@ def posicao_da_dica(x, y, largura, altura, area):
 
 def distribuicao_por_categoria(itens, cores_exibicao, cor_sem_categoria):
     """
-    Sino 6.9 (E12, F3-A): base comum da rosca de "Gastos por categoria" e do
-    comparativo por categoria (5.48) -- os itens de gastos_por_categoria na
+    Sino 6.9 (E12, F3-A): base comum da rosca e da lista de "Gastos por
+    categoria" (GR01, 27/11/2026) -- os itens de gastos_por_categoria na
     ordem de RF22 (ordenar_distribuicao), cada um com `cor_exibicao`: o cinza
     de "Sem categoria" do tema; senão a cor de exibição da categoria
     (cores_de_exibicao) ou, sem ela, a gravada. Função pura: devolve
@@ -1191,123 +1166,6 @@ def distribuicao_por_categoria(itens, cores_exibicao, cor_sem_categoria):
          else cores_exibicao.get(item["categoria_id"]) or item["cor"]}
         for item in ordenar_distribuicao(itens)
     ]
-
-
-# 5.48 (E12, F6; decisão D1): largura de cada categoria no comparativo, pela
-# medição real dos textos (prova v3, 22/10/2026). Para um nome em até duas
-# linhas, sem cortar palavras: T = largura do nome inteiro numa linha; L = da
-# palavra mais longa (nenhuma linha pode ser menor que L); W = (T + L) / 2 +
-# margem é um meio-termo entre T / 2 (quebra exata ao meio) e L. É uma
-# HEURÍSTICA: funcionou nos 26 casos da prova, NÃO é garantia universal (fontes
-# sem glifo, escala de texto e quebras do Flutter podem pedir uma 3ª linha).
-COMPARATIVO_MARGEM = 2              # margem de arredondamento da fórmula (px)
-COMPARATIVO_PADDING_ROTULO = 4      # padding horizontal do botão do rótulo, de cada lado (px)
-COMPARATIVO_LARGURA_MINIMA = 100    # largura mínima do texto do rótulo (px), como na prova v3
-COMPARATIVO_ESPACO_ENTRE_GRUPOS = 12
-COMPARATIVO_TAMANHO_NOME = 12
-COMPARATIVO_TAMANHO_VALOR = 13
-COMPARATIVO_LINHA_ESTIMADA = 18     # altura de uma linha (nome ou valor) antes da medição (px)
-COMPARATIVO_AREA_DAS_COLUNAS = 200  # altura da área das colunas, sem o eixo (px)
-# Prova complementar A2 (23/10/2026): espaço entre a base das colunas e o botão
-# do rótulo (o contorno de foco tocava a coluna) e espaço abaixo dos gráficos
-# para a barra de rolagem horizontal não cobrir os rótulos.
-COMPARATIVO_ESPACO_ACIMA_DO_ROTULO = 5
-COMPARATIVO_ESPACO_DA_BARRA_DE_ROLAGEM = 10
-# Rolagem híbrida (F7-A2): Tab e Shift+Tab já são trazidos à vista pelo próprio
-# Flutter; depois desta espera (s), só rola se o botão focado não estiver inteiro
-# (foco pela tecnologia assistiva ou por código).
-COMPARATIVO_ESPERA_ROLAGEM_DO_FLUTTER = 0.25
-# DF3: marca (`data`) da faixa de medição invisível; a varredura de contraste
-# só a ignora com esta marca E opacity 0 E fora da acessibilidade.
-MARCA_MEDICAO_INVISIVEL = "medicao_invisivel"
-
-
-def palavras_do_nome(nome):
-    """Palavras separadas por espaço (o nome sem espaço é uma palavra só)."""
-    return [p for p in nome.split(" ") if p] or [nome]
-
-
-def texto_do_total_da_categoria(item):
-    """Sino 6.12 (Etapa 8, V7): total da categoria no comparativo -- "Valor pendente" quando a
-    categoria só tem contas com valor pendente no período (nunca "R$ 0,00")."""
-    if not item["total"] and item.get("pendentes"):
-        return TEXTO_VALOR_PENDENTE
-    return formatar_moeda(item["total"])
-
-
-def chaves_de_medicao_do_comparativo(distribuicao):
-    """(tipo, texto) medidos pela faixa invisível: cada nome, cada palavra e cada valor."""
-    chaves = set()
-    for item in distribuicao:
-        chaves.add(("nome", item["nome"]))
-        chaves.update(("palavra", p) for p in palavras_do_nome(item["nome"]))
-        chaves.add(("valor", texto_do_total_da_categoria(item)))
-    return chaves
-
-
-def largura_do_rotulo(t, l, largura_do_valor):
-    """Largura do botão do rótulo: max((T + L) / 2 + margem, valor + 4, mínimo) + padding dos dois lados."""
-    return round(max((t + l) / 2 + COMPARATIVO_MARGEM, largura_do_valor + 4, COMPARATIVO_LARGURA_MINIMA)
-                 + 2 * COMPARATIVO_PADDING_ROTULO, 1)
-
-
-def largura_estimada_do_rotulo(nome, texto_do_valor):
-    """Antes da medição (prova v3): ~1,3 x tamanho por grafema no nome, 0,75 x no valor."""
-    t = limites.contar_caracteres(nome) * 1.3 * COMPARATIVO_TAMANHO_NOME
-    v = len(texto_do_valor) * 0.75 * COMPARATIVO_TAMANHO_VALOR
-    return round(max(t / 2 + COMPARATIVO_MARGEM, v + 4, COMPARATIVO_LARGURA_MINIMA)
-                 + 2 * COMPARATIVO_PADDING_ROTULO, 1)
-
-
-def geometria_do_comparativo(distribuicao, medidas):
-    """
-    Medidas do comparativo para `distribuicao`, com `medidas` {(tipo, texto):
-    (largura, altura)} da faixa invisível. Sino 6.9 (F7-A2): uma largura POR
-    CATEGORIA (fórmula da F6 para cada uma) e as posições acumuladas de cada
-    grupo (largura + espaço entre grupos), para a rolagem. Enquanto falta alguma
-    medição, tudo é estimado. `altura_rotulos`: duas linhas do nome, no mínimo a
-    altura do botão (40), + folga e o espaço acima do rótulo.
-    """
-    medida = chaves_de_medicao_do_comparativo(distribuicao) <= medidas.keys()
-    if medida:
-        larguras = [largura_do_rotulo(
-            medidas[("nome", i["nome"])][0],
-            max(medidas[("palavra", p)][0] for p in palavras_do_nome(i["nome"])),
-            medidas[("valor", texto_do_total_da_categoria(i))][0]) for i in distribuicao]
-        linha = max((medidas[("nome", i["nome"])][1] for i in distribuicao), default=COMPARATIVO_LINHA_ESTIMADA)
-        altura_do_valor = max((medidas[("valor", texto_do_total_da_categoria(i))][1] for i in distribuicao),
-                              default=COMPARATIVO_LINHA_ESTIMADA)
-    else:
-        larguras = [largura_estimada_do_rotulo(i["nome"], texto_do_total_da_categoria(i)) for i in distribuicao]
-        linha = altura_do_valor = COMPARATIVO_LINHA_ESTIMADA
-    grupos = [round(w + COMPARATIVO_ESPACO_ENTRE_GRUPOS, 1) for w in larguras]
-    inicios, x = [], 0.0
-    for g in grupos:
-        inicios.append(round(x, 1))
-        x += g
-    return {
-        "medida": medida,
-        "larguras_rotulo": larguras,
-        "larguras_grupo": grupos,
-        "inicios": inicios,
-        "largura_total": round(x, 1),
-        "altura_rotulos": int(max(2 * linha, 40) + 8) + COMPARATIVO_ESPACO_ACIMA_DO_ROTULO,
-        "altura_valor": altura_do_valor,
-    }
-
-
-def deslocamento_para_mostrar(inicio, fim, posicao, visivel):
-    """
-    Rolagem híbrida (F7-A2): menor posição de rolagem que mostra inteiro o botão
-    em [inicio, fim] numa área de largura `visivel` hoje rolada até `posicao`;
-    None se ele já está inteiro (ou a largura visível ainda é desconhecida e o
-    botão começa dentro dela). Botão à esquerda: alinha o início; à direita, o fim.
-    """
-    if visivel is None:
-        return None if inicio >= posicao else max(0.0, inicio)
-    if posicao - 0.5 <= inicio and fim <= posicao + visivel + 0.5:
-        return None
-    return max(0.0, inicio if inicio < posicao else fim - visivel)
 
 
 def comparacao_com_anterior(atual, anterior):
@@ -1958,7 +1816,7 @@ def main(page: ft.Page):
         return contador
 
     def mostrar_informacao_curta(mensagem, data):
-        """Toque no "i" de um campo: o texto num aviso curto (padrão dos rótulos do comparativo)."""
+        """Toque no "i" de um campo: o texto num aviso curto."""
         page.show_dialog(ft.SnackBar(ft.Text(mensagem, color=cores.fundo_card), bgcolor=cores.texto_principal,
                                      data=data))
         page.update()
@@ -12705,7 +12563,7 @@ def main(page: ft.Page):
 
         # ------------------------------------------------------------------ conta comum
         def mostrar_informacao(mensagem):
-            # Mesmo padrão dos rótulos do comparativo: toque no "i" mostra o texto num aviso curto.
+            # Toque no "i" mostra o texto num aviso curto (mostrar_informacao_curta).
             mostrar_informacao_curta(mensagem, "informacao_nova_conta")
 
         def ligar_contador_interno_nova_conta(campo, chave, limite):

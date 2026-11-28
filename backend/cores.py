@@ -156,7 +156,6 @@ PALETAS = {
         "acao_suave_fundo": "#E3F1EA",         # fundo dos botões "+" (Categorias)
         "edicao_suave_fundo": "#EFEEEA",       # fundo do lápis (Categorias)
         "exclusao_suave_fundo": "#FBE9E9",     # fundo da lixeira (Categorias)
-        "grafico_outras": "#C9C2B0",           # fatia "Outras" da legenda compacta (não é o cinza reservado)
         "decoracao_sobre_degrade": "white",    # formas e divisores translúcidos do cartão
         "realce_avatar_categoria": "white",    # centro clareado do ícone da categoria
         "sombra_icone_resumo": "#000000",      # quadrado translúcido dos ícones do cartão
@@ -283,7 +282,6 @@ PALETAS = {
         "acao_suave_fundo": "#1C3329",
         "edicao_suave_fundo": "#262E2A",
         "exclusao_suave_fundo": "#3A2222",
-        "grafico_outras": "#6F6A5C",
         "decoracao_sobre_degrade": "white",    # formas e divisores translúcidos do cartão
         "realce_avatar_categoria": "white",    # centro clareado do ícone da categoria
         "sombra_icone_resumo": "#000000",      # quadrado translúcido dos ícones do cartão

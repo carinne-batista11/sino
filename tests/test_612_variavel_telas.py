@@ -28,8 +28,6 @@ class TestTextos(unittest.TestCase):
         self.assertEqual(main.texto_valor_do_periodo(150.0, 1), "R$ 150,00\n+1 pendente")
         self.assertEqual(main.texto_valor_do_periodo(150.0, 3), "R$ 150,00\n+3 pendentes")
         self.assertEqual(main.texto_valor_do_periodo(0.0, 0), "R$ 0,00")            # 0,00 conhecido
-        self.assertEqual(main.texto_do_total_da_categoria({"total": 0.0, "pendentes": 1}), "Valor pendente")
-        self.assertEqual(main.texto_do_total_da_categoria({"total": 0.0}), "R$ 0,00")
 
     def test_total_dos_proximos_7_dias(self):
         conhecida = {"valor": 100.0, "saldo": 100.0, "valor_pendente": False}
