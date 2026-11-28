@@ -300,11 +300,19 @@ class TestGraficoComPendentes(BaseVariavelTelas):
         valores = [g.rods[0].tooltip.text for g in barras.groups]
         self.assertEqual(valores[-2:], ["R$ 80,00", "R$ 1.000,00\n+1 pendente"])   # agosto, setembro
         self.assertIn("Valor pendente", textos)                               # legenda: Lazer só com pendente
-        # Comparativo: um gráfico por categoria, com o valor acima da coluna e o rótulo no eixo.
-        colunas = self.controles(fch.BarChart)[1:]
-        self.assertEqual([g.groups[0].rods[0].tooltip.text for g in colunas], ["R$ 1.000,00", "Valor pendente"])
-        self.assertEqual([g.bottom_axis.labels[0].label.content.tooltip for g in colunas],
-                         ["Casa: R$ 1.000,00", "Lazer: Valor pendente"])
+        # GR01 (27/11/2026): o comparativo foi unificado na lista de "Gastos por categoria" -- cada categoria
+        # com o valor em texto ("Valor pendente" para a que só tem pendente, nunca R$ 0,00), sem percentual
+        # ("—") e sem barra (fração 0) para ela; nenhuma fatia para ela na rosca.
+        self.assertEqual(len(self.controles(fch.BarChart)), 1)                # só a evolução
+        linhas = [c for c in self.controles(ft.Container)
+                  if isinstance(c.data, tuple) and c.data[0] == "linha_categoria"]
+        partes = []
+        for linha in linhas:
+            textos_da_linha = [t.value for t in percorrer(linha) if isinstance(t, ft.Text)]
+            barra = next(c for c in percorrer(linha) if isinstance(c, ft.ProgressBar))
+            partes.append((textos_da_linha[-3:], barra.value))
+        self.assertEqual(partes, [(["Casa", "R$ 1.000,00", "100%"], 1.0), (["Lazer", "Valor pendente", "—"], 0.0)])
+        self.assertEqual(len(self.controles(fch.PieChart)[0].sections), 1)
 
     def test_mes_so_com_pendentes(self):
         self.abrir_grafico()

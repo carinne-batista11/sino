@@ -174,13 +174,15 @@ class TestEstadosLegiveis(TesteDeLegibilidade):
     def legenda_completa(self, pagina):
         """Cada fatia da rosca tem uma linha da legenda com nome, valor (R$) e percentual."""
         rosca = next(c for c in self.todos(pagina) if isinstance(c, fch.PieChart))
-        # 6.13 (E4): linhas da legenda compacta (a mesma ordem das fatias, incluindo "Outras").
+        # GR01 (27/11/2026): linhas da lista de "Gastos por categoria" (todas as categorias, na ordem das
+        # fatias; sem "Outras"): ícone na cor da fatia, nome, valor, percentual e a barra na mesma cor.
         linhas = [c for c in self.todos(pagina) if isinstance(c, ft.Container)
-                  and isinstance(c.data, tuple) and c.data[0] == "linha_legenda"]
+                  and isinstance(c.data, tuple) and c.data[0] == "linha_categoria"]
         self.assertEqual(len(linhas), len(rosca.sections))
         for linha, fatia in zip(linhas, rosca.sections):
-            circulo, nome, valor, percentual = linha.content.controls
-            self.assertEqual(circulo.bgcolor, fatia.color)
+            circulo, textos_e_barra = linha.content.controls
+            (nome, valor, percentual), barra = textos_e_barra.controls[0].controls, textos_e_barra.controls[1]
+            self.assertEqual((circulo.bgcolor, barra.color), (fatia.color, fatia.color))
             self.assertTrue(nome.value and valor.value.startswith("R$") and percentual.value.endswith("%"))
 
     def test_estados_no_claro(self):

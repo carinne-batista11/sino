@@ -993,6 +993,17 @@ def formatar_percentual(valor):
     return f"{arredondado:.1f}%".replace(".", ",")
 
 
+def percentual_da_categoria(valor, total):
+    """GR01 (27/11/2026): percentual de uma categoria sobre o TOTAL do período, no formato de 5.28; uma fatia
+    com valor que arredondaria para 0% aparece como "< 0,1%" (nunca "0%" para um gasto real)."""
+    if not valor or not total:
+        return "—"
+    percentual = valor / total * 100
+    if 0 < percentual < 0.05:
+        return "< 0,1%"
+    return formatar_percentual(percentual)
+
+
 def percentual_de(parte, total):
     return 0.0 if not total else parte / total * 100
 
@@ -1086,23 +1097,84 @@ def legenda_compacta(distribuicao, cor_outras):
 
 def layout_do_grafico(largura_pagina):
     """
-    6.13 (E4): disposição da tela Gráfico pela largura útil. `topo_lado_a_lado`:
-    "Evolução" e "Gastos por categoria" lado a lado; `legenda_ao_lado`: a legenda à
-    direita da rosca dentro do cartão; `resumo_em_linha`: o cartão de resumo numa linha
-    só. Largura desconhecida conta como larga.
+    Disposição da tela Gráfico pela largura útil. GR01/GR02 (27/11/2026): "Gastos por categoria" e
+    "Evolução dos gastos" ocupam, cada um, a largura toda (um embaixo do outro); `legenda_ao_lado`: a
+    lista de categorias à direita da rosca dentro do cartão (senão, embaixo); `resumo_em_linha`: o cartão
+    de resumo numa linha só. Largura desconhecida conta como larga.
     """
     util = largura_util(largura_pagina)
     conteudo = 10_000 if util is None else util - 40
-    topo_lado_a_lado = conteudo >= 880
-    cartao = (conteudo - 16) / 2 if topo_lado_a_lado else conteudo
-    interno = cartao - 36
-    legenda_ao_lado = interno >= 470
-    rosca = 200 if legenda_ao_lado else int(max(180, min(260, interno - 20)))
-    return {"topo_lado_a_lado": topo_lado_a_lado, "legenda_ao_lado": legenda_ao_lado, "tamanho_rosca": rosca,
+    interno = conteudo - 36
+    legenda_ao_lado = interno >= GRAFICO_INTERNO_MINIMO_LISTA_AO_LADO
+    rosca = GRAFICO_ROSCA_AO_LADO if legenda_ao_lado else int(max(180, min(260, interno - 20)))
+    return {"legenda_ao_lado": legenda_ao_lado, "tamanho_rosca": rosca,
             "resumo_em_linha": conteudo >= 760, "cabecalho_em_linha": conteudo >= 760,
-            # Cartão estreito: legenda em duas linhas (nome e valor empilhados), selo de
-            # categorias embaixo do título, valores menores no resumo e nos rótulos das barras.
-            "estreito": interno < 340}
+            # Cartão estreito: selo de categorias embaixo do título, valores menores no resumo e nos
+            # rótulos das barras da evolução.
+            "estreito": interno < 340,
+            # GR02: evolução em largura total -- colunas e área mais largas quando sobra espaço.
+            "evolucao_larga": interno >= 700}
+
+
+# GR01/GR04 (27/11/2026): "Gastos por categoria" unificado -- rosca à esquerda e lista comparativa com
+# barras horizontais à direita (embaixo, em janela estreita), numa área de altura controlada com rolagem
+# própria. Só apresentação: os itens são os de distribuicao_por_categoria (os mesmos valores, ordem e cores).
+GRAFICO_INTERNO_MINIMO_LISTA_AO_LADO = 560   # rosca (240) + espaço (28) + lista (>= ~290 px)
+GRAFICO_ROSCA_AO_LADO = 240
+GRAFICO_ESPACO_ROSCA_LISTA = 28
+ALTURA_LISTA_CATEGORIAS = 344                # cerca de sete categorias visíveis (largo), quatro (estreito)
+ALTURA_ESTIMADA_LINHA_CATEGORIA = 48         # nome (uma linha) + barra + espaçamentos (medida na janela real)
+ALTURA_ESTIMADA_LINHA_CATEGORIA_ESTREITA = 84  # cartão estreito: nome, valor e percentual, barra
+GRAFICO_FOLGA_DA_BARRA_DE_ROLAGEM = 16       # a barra de rolagem não cobre o percentual
+# GR03: dica das fatias da rosca.
+GRAFICO_DICA_LARGURA = 200
+GRAFICO_DICA_DISTANCIA = 14                  # do cursor até a dica (a dica nunca fica sob o cursor)
+GRAFICO_DICA_CARACTERES_POR_LINHA = 20
+
+
+def fracao_da_barra(total, maior):
+    """GR01: comprimento da barra horizontal -- escala comum, o maior valor do período = barra cheia."""
+    if not maior or not total or total <= 0:
+        return 0.0
+    return min(total / maior, 1.0)
+
+
+def altura_da_lista_de_categorias(quantidade, estreito=False):
+    """GR04: None (altura natural) enquanto as linhas cabem na área; senão, a altura fixa da área, com
+    rolagem própria -- o cartão não cresce com a quantidade de categorias."""
+    linha = ALTURA_ESTIMADA_LINHA_CATEGORIA_ESTREITA if estreito else ALTURA_ESTIMADA_LINHA_CATEGORIA
+    if quantidade * linha <= ALTURA_LISTA_CATEGORIAS:
+        return None
+    return ALTURA_LISTA_CATEGORIAS
+
+
+def altura_estimada_da_dica(nome):
+    """GR03: altura da dica (padding + nome em uma ou mais linhas + valor e percentual)."""
+    linhas = max(1, -(-limites.contar_caracteres(nome) // GRAFICO_DICA_CARACTERES_POR_LINHA))
+    return 20 + 18 * min(linhas, 3) + 4 + 18
+
+
+def posicao_da_dica(x, y, largura, altura, area):
+    """
+    GR03: canto superior esquerdo da dica para o cursor em (x, y), dentro de `area` = (x_min, y_min,
+    x_max, y_max) -- a região do cartão onde a dica pode aparecer, sempre dentro da janela. Prefere
+    à direita e abaixo do cursor; sem espaço, à esquerda; sem espaço dos lados, abaixo ou acima. Em
+    todos os casos há uma distância entre a dica e o cursor (a dica não fica sob o ponteiro).
+    """
+    x_min, y_min, x_max, y_max = area
+    d = GRAFICO_DICA_DISTANCIA
+
+    def limitar(v, menor, maior):
+        return menor if maior < menor else max(menor, min(v, maior))
+    topo = limitar(y + d, y_min, y_max - altura)
+    if x + d + largura <= x_max:
+        return x + d, topo
+    if x - d - largura >= x_min:
+        return x - d - largura, topo
+    esquerda = limitar(x - largura / 2, x_min, x_max - largura)
+    if y + d + altura <= y_max:
+        return esquerda, y + d
+    return esquerda, limitar(y - d - altura, y_min, y_max - altura)
 
 
 def distribuicao_por_categoria(itens, cores_exibicao, cor_sem_categoria):
@@ -7783,13 +7855,13 @@ def main(page: ft.Page):
                 conteudo = ft.Column(spacing=14, controls=[bloco_total, bloco_pago, bloco_pendente, progresso, nota])
             return cartao_degrade(conteudo, data="resumo_do_grafico", padding=20)
 
-        def grafico_barras(pontos, estreito=False):
+        def grafico_barras(pontos, estreito=False, larga=False):
             """pontos: [(rótulo, valor, destaque, texto)] -- texto do valor logo acima de cada barra
             (Sino 6.12, V7: "Valor pendente" ou a contagem das pendentes, nunca "R$ 0,00" por elas)."""
             maior = max((valor for _, valor, _, _ in pontos), default=0) or 1
             grupos = [
                 fch.BarChartGroup(x=i, rods=[fch.BarChartRod(
-                    from_y=0, to_y=valor, width=26 if estreito else 46,
+                    from_y=0, to_y=valor, width=26 if estreito else (56 if larga else 46),
                     color=cores.grafico_barra_destaque if destaque else cores.grafico_barra,
                     border_radius=ft.BorderRadius.only(top_left=6, top_right=6),
                     selected=True,  # rótulo fixo acima da barra (gráfico não interativo)
@@ -7803,7 +7875,7 @@ def main(page: ft.Page):
                 for i, (_, valor, destaque, texto) in enumerate(pontos)
             ]
             return fch.BarChart(
-                groups=grupos, height=230, interactive=False,
+                groups=grupos, height=260 if larga else 230, interactive=False,
                 min_y=0, max_y=maior * 1.3,
                 group_alignment=ft.MainAxisAlignment.SPACE_AROUND,
                 tooltip=fch.BarChartTooltip(bgcolor=ft.Colors.TRANSPARENT, padding=0, margin=4),
@@ -7850,94 +7922,85 @@ def main(page: ft.Page):
                                escolher_perspectiva),
                 ]),
             ])
-            conteudo = (grafico_barras(pontos, layout_do_grafico(page.width)["estreito"]) if pontos else
+            # GR02 (27/11/2026): em largura total, colunas e área um pouco maiores quando há espaço.
+            layout = layout_do_grafico(page.width)
+            conteudo = (grafico_barras(pontos, layout["estreito"], layout["evolucao_larga"]) if pontos else
                         ft.Text("Ainda não há dados para exibir.", size=13, color=cores.texto_secundario))
             return cartao(ft.Column(spacing=16, controls=[cabecalho, conteudo]))
 
-        def linha_da_legenda(item, total, largura_nome=None, largura_valor=112, largura_percentual=56,
-                             duas_linhas=False):
-            """Uma linha da legenda: ícone/cor, nome inteiro, valor e percentual (como antes).
-            `duas_linhas` (cartão estreito): o valor vai para baixo do nome, que fica com a
-            largura livre -- nunca cortado nem quebrado letra a letra."""
-            cor = item["cor_exibicao"]
+        def marcador_da_categoria(item, tamanho=30):
+            """Ícone da categoria na cor de exibição (a mesma da fatia); "Sem categoria", só a cor."""
             sem_categoria = item["categoria_id"] is None
-            outras = item["categoria_id"] == ID_OUTRAS_DA_LEGENDA
-            fatia = item["total"] / total if total else 0
-            if outras:
-                marcador = ft.Container(width=30, height=30, border_radius=15, bgcolor=cor,
-                                        alignment=ft.Alignment.CENTER,
-                                        content=ft.Icon(ft.Icons.MORE_HORIZ, size=18, color=cores.texto_principal))
-            else:
-                marcador = ft.Container(width=30, height=30, border_radius=15, bgcolor=cor,
-                                        alignment=ft.Alignment.CENTER,
-                                        content=None if sem_categoria or not item["icone"]
-                                        else ft.Text(item["icone"], size=15))
+            return ft.Container(width=tamanho, height=tamanho, border_radius=tamanho / 2, bgcolor=item["cor_exibicao"],
+                                alignment=ft.Alignment.CENTER,
+                                content=None if sem_categoria or not item["icone"]
+                                else ft.Text(item["icone"], size=tamanho / 2))
+
+        def linha_da_categoria(item, total, maior, estreito=False):
+            """
+            GR01 (27/11/2026): uma categoria da lista comparativa -- ícone, nome inteiro (quebra linha, nunca
+            cortado), valor, percentual do TOTAL do período e a barra horizontal na cor da categoria, na escala
+            comum (o maior valor do período = barra cheia). Os textos são os de antes (texto_valor_do_periodo,
+            formatar_percentual); nada é recalculado do gráfico.
+            """
+            sem_categoria = item["categoria_id"] is None
+            valor_texto = texto_valor_do_periodo(item["total"], item.get("pendentes", 0))
+            percentual_texto = percentual_da_categoria(item["total"], total)
+            barra = ft.ProgressBar(value=fracao_da_barra(item["total"], maior), height=8, border_radius=4,
+                                   color=item["cor_exibicao"], bgcolor=cores.grafico_comparacao_fundo,
+                                   data=("barra_da_categoria", item["categoria_id"]))
             nome = ft.Text(item["nome"], size=14, expand=True,
                            color=cores.texto_sem_categoria if sem_categoria else cores.texto_principal)
-            valor = ft.Text(texto_valor_do_periodo(item["total"], item.get("pendentes", 0)), size=13,
-                            color=cores.texto_secundario)
-            percentual = ft.Text(formatar_percentual(fatia * 100) if item["total"] else "—", size=14, width=52,
-                                 text_align=ft.TextAlign.RIGHT, weight=ft.FontWeight.BOLD, color=cores.texto_principal)
-            if duas_linhas:
+            valor = ft.Text(valor_texto, size=14, text_align=ft.TextAlign.RIGHT, color=cores.texto_principal)
+            percentual = ft.Text(percentual_texto, size=14, width=56, text_align=ft.TextAlign.RIGHT,
+                                 weight=ft.FontWeight.BOLD, color=cores.texto_principal)
+            if estreito:
+                # Cartão estreito: ícone e nome na primeira linha (o nome sem quebrar no meio da palavra); valor
+                # e percentual embaixo, com a largura toda (valores elevados sem quebra em 320 px); a barra na
+                # largura toda -- a mesma trilha em todas as linhas: a escala comum se mantém.
+                valor.expand = True
                 return ft.Container(
-                    padding=ft.Padding(0, 7, 0, 7),
-                    border=ft.Border(bottom=ft.BorderSide(1, cores.divisor)),
-                    data=("linha_legenda", item["categoria_id"]),
-                    content=ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                        marcador, ft.Column(expand=True, spacing=0, controls=[nome, valor]), percentual]),
+                    padding=ft.Padding(0, 8, GRAFICO_FOLGA_DA_BARRA_DE_ROLAGEM, 8),
+                    data=("linha_categoria", item["categoria_id"]),
+                    content=ft.Column(spacing=6, controls=[
+                        ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                               controls=[marcador_da_categoria(item, 26), nome]),
+                        ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.START,
+                               controls=[valor, percentual]),
+                        barra,
+                    ]),
                 )
             return ft.Container(
-                padding=ft.Padding(0, 7, 0, 7),
-                border=ft.Border(bottom=ft.BorderSide(1, cores.divisor)),
-                data=("linha_legenda", item["categoria_id"]),
-                content=ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                    marcador,
-                    # Nome completo, sem corte (quebra linha se precisar).
-                    ft.Text(item["nome"], size=14, width=largura_nome, expand=largura_nome is None,
-                            color=cores.texto_sem_categoria if sem_categoria else cores.texto_principal),
-                    ft.Text(texto_valor_do_periodo(item["total"], item.get("pendentes", 0)), size=14,
-                            width=largura_valor, text_align=ft.TextAlign.RIGHT, color=cores.texto_principal),
-                    ft.Text(formatar_percentual(fatia * 100) if item["total"] else "—", size=14,
-                            width=largura_percentual, text_align=ft.TextAlign.RIGHT,
-                            weight=ft.FontWeight.BOLD, color=cores.texto_principal),
+                padding=ft.Padding(0, 7, GRAFICO_FOLGA_DA_BARRA_DE_ROLAGEM, 7),
+                data=("linha_categoria", item["categoria_id"]),
+                content=ft.Row(spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                    marcador_da_categoria(item),
+                    ft.Column(expand=True, spacing=6, controls=[
+                        ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.START,
+                               controls=[nome, valor, percentual]),
+                        barra,
+                    ]),
                 ]),
             )
-
-        def abrir_todas_as_categorias(total, distribuicao, periodo):
-            """
-            6.13 (E4): detalhamento completo -- todas as categorias do período, uma a
-            uma (as mesmas linhas, valores e percentuais da distribuição), numa lista que
-            rola. Só consulta: nenhuma ação nova.
-            """
-            largura = min(560, (largura_util(page.width) or 600) - 16)
-            altura_pagina = page.height if isinstance(page.height, (int, float)) else 700
-            dialogo = ft.AlertDialog(
-                title=ft.Column(tight=True, spacing=2, controls=[
-                    ft.Text("Todas as categorias", size=20, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
-                    ft.Text(f"Gastos por categoria em {periodo}", size=13, color=cores.texto_secundario),
-                ]),
-                content=ft.Column(width=largura, height=max(200, min(460, altura_pagina - 260)), scroll=ft.ScrollMode.AUTO,
-                                  spacing=0, data="todas_as_categorias",
-                                  controls=[linha_da_legenda(item, total, duas_linhas=largura < 400)
-                                            for item in distribuicao]),
-                actions=[ft.TextButton(content="Fechar", on_click=lambda e: page.pop_dialog(),
-                                       style=ft.ButtonStyle(color=cores.acao_primaria, side=foco_visivel()))],
-                bgcolor=cores.fundo_dialogo,
-            )
-            page.show_dialog(dialogo)
 
         def bloco_categorias(total, distribuicao, pendentes=0):
-            """`distribuicao`: distribuicao_por_categoria do período (a mesma do comparativo)."""
+            """
+            GR01-GR04 (27/11/2026): "Gastos por categoria" unificado -- a rosca (com o total no centro e a dica
+            das fatias) e a lista comparativa de TODAS as categorias do período, com barras horizontais, numa
+            área de altura controlada e rolagem própria. Substitui a legenda compacta ("Outras" e "Ver todas")
+            e o antigo "Comparativo por categoria". `distribuicao`: distribuicao_por_categoria do período.
+            """
             modo, ano, mes = periodo_atual()
             quantidade = len(distribuicao)
-            estreito = layout_do_grafico(page.width)["estreito"]
+            layout = layout_do_grafico(page.width)
             titulo = ft.Row(spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
                 ft.Container(width=44, height=44, border_radius=22, alignment=ft.Alignment.CENTER,
                              bgcolor=ft.Colors.with_opacity(0.14, cores.grafico_total_icone),
                              content=ft.Icon(ft.Icons.DONUT_LARGE, size=24, color=cores.grafico_total_icone)),
                 ft.Column(expand=True, spacing=2, controls=[
                     ft.Text("Gastos por categoria", size=19, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
-                    ft.Text("Distribuição do total do ano" if modo == "anual" else "Distribuição do total do mês",
+                    ft.Text("Distribuição e comparação do total do ano" if modo == "anual"
+                            else "Distribuição e comparação do total do mês",
                             size=13, color=cores.texto_secundario),
                 ]),
                 *([ft.Container(bgcolor=cores.seletor_mes_fundo, border_radius=14, padding=ft.Padding(12, 5, 12, 5),
@@ -7946,249 +8009,135 @@ def main(page: ft.Page):
                                                 weight=ft.FontWeight.BOLD, color=cores.texto_principal))]
                   if total else []),
             ])
-            if estreito and total:   # o selo desce para baixo do título (o título não quebra letra a letra)
+            if layout["estreito"] and total:   # o selo desce para baixo do título (o título não quebra letra a letra)
                 selo = titulo.controls.pop()
                 titulo = ft.Column(spacing=10, controls=[titulo, ft.Row(controls=[selo])])
             if not total:
                 # Sino 6.12 (Etapa 8, V7): período só com valores pendentes mostra esse estado.
-                return cartao(ft.Column(spacing=16, controls=[
+                return cartao(ft.Column(spacing=16, data="gastos_por_categoria", controls=[
                     titulo,
                     ft.Text(f"{frase_valores_pendentes(pendentes)}: a distribuição aparece quando os valores "
                             "forem informados." if pendentes else "Ainda não há dados para exibir neste período.",
                             size=14, color=cores.texto_secundario),
                 ]))
-            layout = layout_do_grafico(page.width)
             tamanho = layout["tamanho_rosca"]
-            itens, agrupadas = legenda_compacta(distribuicao, cores.grafico_outras)
+            maior = max((item["total"] for item in distribuicao), default=0)
 
-            # Percentuais só na legenda (nenhum título nas fatias). Fatias da legenda
-            # compacta: as principais, "Outras" (a soma das demais) e "Sem categoria".
+            # Uma fatia por categoria com valor, na ordem e nas cores da lista (sem títulos nas fatias).
+            com_fatia = [item for item in distribuicao if item["total"]]   # Sino 6.12: pendentes não têm fatia
             secoes = [fch.PieChartSection(value=item["total"], color=item["cor_exibicao"], radius=tamanho * 0.2,
-                                          title="")
-                      for item in itens if item["total"]]   # Sino 6.12: só valores pendentes não têm fatia
-            linhas = [linha_da_legenda(item, total, duas_linhas=layout["estreito"]) for item in itens]
-            rosca = ft.Stack(width=tamanho, height=tamanho, controls=[
+                                          title="") for item in com_fatia]
+
+            # ---- GR03: dica da fatia sob o cursor (ou tocada), perto do ponteiro e dentro do cartão.
+            nome_da_dica = ft.Text("", size=13, weight=ft.FontWeight.BOLD, color=cores.texto_principal, expand=True)
+            cor_da_dica = ft.Container(width=12, height=12, border_radius=6, margin=ft.Margin(0, 3, 0, 0))
+            valor_da_dica = ft.Text("", size=13, color=cores.texto_principal)
+            dica = ft.Container(
+                width=GRAFICO_DICA_LARGURA, padding=ft.Padding(12, 10, 12, 10), border_radius=10,
+                bgcolor=cores.fundo_dialogo,
+                border=ft.Border.all(1, cores.borda_suave),
+                shadow=ft.BoxShadow(blur_radius=10, spread_radius=0, offset=ft.Offset(0, 2),
+                                    color=ft.Colors.with_opacity(0.25, cores.sombra_icone_resumo)),
+                content=ft.Column(tight=True, spacing=4, controls=[
+                    ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.START,
+                           controls=[cor_da_dica, nome_da_dica]),
+                    valor_da_dica,
+                ]),
+            )
+            # A caixa posicionada na camada; deixa passar o ponteiro (não interfere na rosca nem na lista).
+            caixa_da_dica = ft.TransparentPointer(visible=False, left=0, top=0, data="dica_da_fatia", content=dica)
+            # Área (em coordenadas da camada da dica) e posição da rosca nela; ajustadas pela medição real.
+            geometria = {"largura": None, "altura": None}
+
+            def origem_da_rosca():
+                largura = geometria["largura"] or tamanho
+                altura = geometria["altura"] or tamanho
+                if layout["legenda_ao_lado"]:
+                    return 0.0, max(0.0, (altura - tamanho) / 2)   # rosca à esquerda, centrada na vertical
+                return max(0.0, (largura - tamanho) / 2), 0.0      # rosca centrada, no alto
+
+            def area_da_dica():
+                largura = geometria["largura"] or tamanho
+                altura = geometria["altura"] or tamanho
+                return 0.0, 0.0, float(largura), float(altura)
+
+            def mostrar_dica(indice, x, y):
+                item = com_fatia[indice]
+                nome_da_dica.value = item["nome"]
+                cor_da_dica.bgcolor = item["cor_exibicao"]
+                valor_da_dica.value = (f"{formatar_moeda(item['total'])} · "
+                                       f"{percentual_da_categoria(item['total'], total)}")
+                dx, dy = origem_da_rosca()
+                caixa_da_dica.left, caixa_da_dica.top = posicao_da_dica(x + dx, y + dy, GRAFICO_DICA_LARGURA,
+                                                      altura_estimada_da_dica(item["nome"]), area_da_dica())
+                caixa_da_dica.data = ("dica_da_fatia", item["categoria_id"])
+                caixa_da_dica.visible = True
+
+            def ao_interagir_com_a_rosca(e):
+                # Passar o mouse (desktop) ou tocar (toque): mostra; sair da rosca, o furo central ou fora
+                # das fatias: esconde. Só a dica muda; a rosca não é redesenhada.
+                saiu = e.type in (fch.ChartEventType.POINTER_EXIT, fch.ChartEventType.TAP_CANCEL)
+                indice = e.section_index
+                visivel_antes = caixa_da_dica.visible
+                if saiu or indice is None or not 0 <= indice < len(com_fatia) or e.local_x is None:
+                    caixa_da_dica.visible = False
+                    if not visivel_antes:
+                        return
+                else:
+                    mostrar_dica(indice, e.local_x, e.local_y)
+                page.update()
+
+            rosca = ft.Stack(width=tamanho, height=tamanho, data="rosca_do_grafico", controls=[
                 fch.PieChart(width=tamanho, height=tamanho, sections=secoes, center_space_radius=tamanho * 0.28,
-                             sections_space=2, start_degree_offset=-90),
-                ft.Container(width=tamanho, height=tamanho, alignment=ft.Alignment.CENTER, content=ft.Column(
-                    tight=True, spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                        ft.Text("Total do ano" if modo == "anual" else "Total do mês", size=12,
-                                color=cores.texto_secundario),
-                        ft.Text(formatar_moeda(total), size=16, weight=ft.FontWeight.BOLD, color=cores.texto_principal),
-                    ])),
+                             sections_space=2, start_degree_offset=-90, on_event=ao_interagir_com_a_rosca),
+                ft.TransparentPointer(content=ft.Container(
+                    width=tamanho, height=tamanho, alignment=ft.Alignment.CENTER, content=ft.Column(
+                        tight=True, spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                            ft.Text("Total do ano" if modo == "anual" else "Total do mês", size=12,
+                                    color=cores.texto_secundario),
+                            # Rosca pequena (janela estreita): o total um pouco menor, para caber no furo.
+                            ft.Text(formatar_moeda(total), size=16 if tamanho >= 220 else 14,
+                                    weight=ft.FontWeight.BOLD, color=cores.texto_principal),
+                        ]))),
             ])
+
+            # ---- GR04: lista com altura controlada e rolagem própria (barra visível e arrastável, roda do
+            # mouse e toque). Só a lista desliza; a rosca fica parada.
+            linhas = [linha_da_categoria(item, total, maior, layout["estreito"]) for item in distribuicao]
+            altura_lista = altura_da_lista_de_categorias(quantidade, layout["estreito"])
+            lista = ft.Column(
+                data="lista_de_categorias", spacing=0, controls=linhas,
+                scroll=ft.Scrollbar(thumb_visibility=True, interactive=True, thickness=8, radius=4),
+            )
+            area_lista = ft.Container(data="area_da_lista_de_categorias", height=altura_lista, content=lista)
+
+            if layout["legenda_ao_lado"]:
+                area_lista.expand = True
+                disposicao = ft.Row(spacing=GRAFICO_ESPACO_ROSCA_LISTA,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[rosca, area_lista])
+            else:
+                disposicao = ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                    ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[rosca]), area_lista])
+
+            def ao_medir(e):
+                # Largura real da camada e, ao lado, a altura da linha (centro vertical da rosca).
+                geometria["largura"] = e.width
+                geometria["altura"] = e.height if layout["legenda_ao_lado"] else tamanho
+            # A dica fica numa camada por cima da rosca e da lista (pintada por último), nunca sob o cursor.
+            camada = ft.Stack(data="camada_da_dica", controls=[disposicao, caixa_da_dica],
+                              on_size_change=ao_medir)
             periodo = str(ano) if modo == "anual" else f"{MESES_PT[mes - 1].lower()} de {ano}"
             nota = ft.Container(
                 bgcolor=cores.grafico_comparacao_fundo, border_radius=10, padding=10,
                 content=ft.Row(spacing=8, controls=[
                     ft.Icon(ft.Icons.INFO_OUTLINE, size=16, color=cores.texto_secundario),
                     ft.Text(f"Apenas categorias com contas em {periodo} são exibidas. Contas sem categoria "
-                            "são agrupadas como “Sem categoria”." + (
-                                f" “Outras” soma {len(agrupadas)} categorias menores; veja todas abaixo."
-                                if agrupadas else ""),
+                            "são agrupadas como “Sem categoria”. Percentuais sobre o total do período; as barras "
+                            "comparam cada categoria com a de maior valor.",
                             size=12, color=cores.texto_secundario, expand=True),
                 ]),
             )
-            ver_todas = ft.TextButton(
-                content=ft.Row(tight=True, spacing=6, controls=[
-                    ft.Text(f"Ver todas as categorias ({quantidade})", size=14, weight=ft.FontWeight.BOLD,
-                            color=cores.nav_ativo),
-                    ft.Icon(ft.Icons.CHEVRON_RIGHT, size=18, color=cores.nav_ativo),
-                ]),
-                data="ver_todas_as_categorias",
-                style=ft.ButtonStyle(color=cores.nav_ativo, bgcolor=cores.nav_ativo_fundo,
-                                     shape=ft.RoundedRectangleBorder(radius=12),
-                                     padding=ft.Padding(14, 10, 14, 10), side=foco_visivel()),
-                on_click=lambda e: abrir_todas_as_categorias(total, distribuicao, periodo),
-            )
-            legenda = ft.Column(spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                                controls=linhas + [ft.Container(height=10), ver_todas, ft.Container(height=8), nota])
-            if layout["legenda_ao_lado"]:
-                legenda.expand = True
-                corpo_do_cartao = ft.Row(spacing=20, vertical_alignment=ft.CrossAxisAlignment.START,
-                                         controls=[ft.Container(content=rosca, padding=ft.Padding(0, 6, 0, 0)), legenda])
-            else:
-                corpo_do_cartao = ft.Column(spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                                            controls=[ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[rosca]),
-                                                      legenda])
-            return cartao(ft.Column(spacing=16, data="gastos_por_categoria", controls=[titulo, corpo_do_cartao]))
-
-        # F6: medições da faixa invisível do comparativo, {(tipo, texto): (largura,
-        # altura)}, guardadas enquanto o Gráfico está aberto -- voltar a um
-        # período já medido não redesenha nada.
-        medidas_do_comparativo = {}
-
-        def bloco_comparativo_categorias(distribuicao):
-            """
-            5.48 (M7; Sino 6.9, E12 -- F3-B, cartão mínimo): uma coluna vertical por
-            categoria, com os dados, a ordem e as cores da rosca (`distribuicao`),
-            e contorno na cor do texto principal; o preenchimento segue a cor da
-            categoria. Rótulos acessíveis desde a F4; valor em R$ acima de cada
-            coluna desde a F5 (G4); largura e altura pela medição desde a F6;
-            rolagem horizontal desde a F7 (cada categoria mantém a sua largura,
-            sem comprimir; o rótulo que recebe foco é trazido para a vista).
-            """
-            modo, _, _ = periodo_atual()
-            maior = max((item["total"] for item in distribuicao), default=0) or 1
-            geometria = {"atual": geometria_do_comparativo(distribuicao, medidas_do_comparativo), "redesenhos": 0}
-
-            def aplicar(geo):
-                # F5 (G4, DF1): o valor fica no balão fixo de cada coluna
-                # (selected), limitado a `max_width` (a largura do seu gráfico) e
-                # mantido dentro dele (fit_inside_*); max_y -- O MESMO em todos os
-                # gráficos (escala compartilhada) -- reserva, acima da coluna mais
-                # alta, uma linha do valor mais uma folga, numa área de colunas de
-                # altura fixa. F6/F7-A2: cada categoria com a SUA largura (nome em
-                # até duas linhas) e altura do eixo pela medição. Atualiza NO LUGAR:
-                # gráficos e botões não são recriados (o foco é preservado). O
-                # texto vem do total (formatar_moeda); nada é recalculado do gráfico.
-                area = COMPARATIVO_AREA_DAS_COLUNAS
-                max_y = maior * area / (area - (geo["altura_valor"] + 10))
-                for grafico, botao, largura, grupo in zip(graficos, botoes, geo["larguras_rotulo"],
-                                                          geo["larguras_grupo"]):
-                    grafico.max_y = max_y
-                    grafico.horizontal_grid_lines.interval = max_y
-                    grafico.bottom_axis.label_size = geo["altura_rotulos"]
-                    grafico.height = area + geo["altura_rotulos"]
-                    grafico.width = grupo
-                    grafico.tooltip.max_width = grupo
-                    botao.width = largura
-
-            # F7: posição da rolagem, largura visível e rótulo focado.
-            rolagem = {"posicao": 0.0, "visivel": None, "foco": None}
-
-            def ao_rolar(e):
-                rolagem["posicao"], rolagem["visivel"] = e.pixels, e.viewport_dimension
-
-            def ao_redimensionar_area(e):
-                rolagem["visivel"] = e.width
-
-            async def trazer_para_a_vista(indice):
-                # F7-A2, rolagem híbrida: com Tab e Shift+Tab o próprio Flutter já
-                # traz o botão focado à vista; espera por ele e só rola se o BOTÃO
-                # ainda não estiver inteiro (foco pela tecnologia assistiva ou por
-                # código), o mínimo necessário, até a borda do botão (sem salto).
-                await asyncio.sleep(COMPARATIVO_ESPERA_ROLAGEM_DO_FLUTTER)
-                if rolagem["foco"] != indice:
-                    return   # o foco já foi para outro rótulo
-                geo = geometria["atual"]
-                inicio = geo["inicios"][indice] + COMPARATIVO_ESPACO_ENTRE_GRUPOS / 2
-                alvo = deslocamento_para_mostrar(inicio, inicio + geo["larguras_rotulo"][indice],
-                                                 rolagem["posicao"], rolagem["visivel"])
-                if alvo is not None and alvo != rolagem["posicao"]:
-                    rolagem["posicao"] = alvo
-                    await area_rolavel.scroll_to(offset=alvo, duration=150)
-
-            def ao_focar(indice):
-                async def tratar(e):   # só rola; o aviso (D2) continua só no clique/Enter
-                    rolagem["foco"] = indice
-                    await trazer_para_a_vista(indice)
-                return tratar
-
-            def ao_medir(chave):
-                def tratar(e):
-                    # Só atualiza quando a medição muda a geometria; no máximo
-                    # 3 vezes por cartão (proteção contra ciclo de medições).
-                    medidas_do_comparativo[chave] = (e.width, e.height)
-                    nova = geometria_do_comparativo(distribuicao, medidas_do_comparativo)
-                    if not nova["medida"] or nova == geometria["atual"] or geometria["redesenhos"] >= 3:
-                        return
-                    geometria["atual"] = nova
-                    geometria["redesenhos"] += 1
-                    aplicar(nova)
-                    page.update()
-                return tratar
-
-            def faixa_de_medicao():
-                # DF3: textos técnicos -- invisíveis (opacity 0, altura 0, recortados),
-                # fora da árvore de acessibilidade (exclude_semantics) e sem foco
-                # (só Text). Numa linha só (no_wrap), nos estilos dos rótulos e dos
-                # valores. Marcados para a varredura de contraste os reconhecer.
-                textos = []
-                for tipo, texto in sorted(chaves_de_medicao_do_comparativo(distribuicao)):
-                    estilo = (dict(size=COMPARATIVO_TAMANHO_VALOR, weight=ft.FontWeight.BOLD) if tipo == "valor"
-                              else dict(size=COMPARATIVO_TAMANHO_NOME))
-                    textos.append(ft.Row(tight=True, controls=[ft.Text(
-                        texto, color=cores.texto_principal, max_lines=1, no_wrap=True, size_change_interval=0,
-                        on_size_change=ao_medir((tipo, texto)), **estilo)]))
-                return ft.Container(
-                    data=MARCA_MEDICAO_INVISIVEL, height=0, opacity=0, clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                    content=ft.Semantics(exclude_semantics=True, content=ft.Column(spacing=0, controls=textos)),
-                )
-
-            def rotulo(indice, item):
-                # F4 (alternativa A): TextButton no eixo -- recebe foco pelo Tab;
-                # clique, toque ou Enter mostram "Casa: R$ 1.450,00" num aviso (D2),
-                # sem rolar. Nome acessível no texto do próprio botão, sem
-                # Semantics externo (como no seletor de mês da E11).
-                nome, valor = item["nome"], texto_do_total_da_categoria(item)
-                cor = cores.texto_sem_categoria if item["categoria_id"] is None else cores.texto_principal
-                completo = f"{nome}: {valor}"
-                # Nome inteiro, sem reticências nem limite de linhas no texto: a
-                # largura (F6) é que o leva a caber em até duas linhas.
-                return ft.TextButton(
-                    content=ft.Text(nome, size=COMPARATIVO_TAMANHO_NOME, text_align=ft.TextAlign.CENTER, color=cor,
-                                    semantics_label=f"{nome}, {valor}"),
-                    tooltip=completo,
-                    style=ft.ButtonStyle(color=cor, padding=ft.Padding(4, 0, 4, 0),
-                                         side={ft.ControlState.FOCUSED: ft.BorderSide(2, cores.acao_primaria)}),
-                    data=("rotulo_do_comparativo", item["categoria_id"]),
-                    on_click=lambda e: page.show_dialog(ft.SnackBar(
-                        ft.Text(completo, color=cores.fundo_card), bgcolor=cores.texto_principal)),
-                    on_focus=ao_focar(indice),
-                )
-
-            # F7-A2: um gráfico por categoria, lado a lado, cada um com a largura
-            # da sua categoria; o botão do rótulo fica num Container com espaço
-            # acima (o contorno de foco não toca a coluna).
-            botoes = [rotulo(i, item) for i, item in enumerate(distribuicao)]
-            graficos = [
-                fch.BarChart(
-                    groups=[fch.BarChartGroup(x=0, rods=[fch.BarChartRod(
-                        from_y=0, to_y=item["total"], width=28, color=item["cor_exibicao"],
-                        border_side=ft.BorderSide(1, cores.texto_principal),
-                        border_radius=ft.BorderRadius.only(top_left=6, top_right=6),
-                        selected=True,  # valor fixo acima da coluna (gráfico não interativo)
-                        tooltip=fch.BarChartRodTooltip(
-                            text=texto_do_total_da_categoria(item),
-                            text_style=ft.TextStyle(size=COMPARATIVO_TAMANHO_VALOR, weight=ft.FontWeight.BOLD,
-                                                    color=cores.texto_principal),
-                        ),
-                    )])],
-                    interactive=False, min_y=0,
-                    group_alignment=ft.MainAxisAlignment.CENTER,
-                    tooltip=fch.BarChartTooltip(bgcolor=ft.Colors.TRANSPARENT, padding=0, margin=4,
-                                                fit_inside_horizontally=True, fit_inside_vertically=True),
-                    bottom_axis=fch.ChartAxis(labels=[fch.ChartAxisLabel(value=0, label=ft.Container(
-                        padding=ft.Padding(0, COMPARATIVO_ESPACO_ACIMA_DO_ROTULO, 0, 0), content=botao))]),
-                    left_axis=fch.ChartAxis(show_labels=False),
-                    right_axis=fch.ChartAxis(show_labels=False),
-                    top_axis=fch.ChartAxis(show_labels=False),
-                    horizontal_grid_lines=fch.ChartGridLines(color=cores.divisor, width=1),
-                )
-                for item, botao in zip(distribuicao, botoes)
-            ]
-            # F7: rolagem horizontal só neste cartão; a área ocupa a largura do
-            # cartão e os gráficos somam a largura de todas as categorias, com
-            # espaço abaixo para a barra de rolagem.
-            area_rolavel = ft.Row(
-                data="rolagem_do_comparativo", scroll=ft.ScrollMode.AUTO,
-                alignment=ft.MainAxisAlignment.CENTER,
-                controls=[ft.Container(padding=ft.Padding(0, 0, 0, COMPARATIVO_ESPACO_DA_BARRA_DE_ROLAGEM),
-                                       content=ft.Row(spacing=0, controls=graficos))],
-                on_scroll=ao_rolar, on_size_change=ao_redimensionar_area,
-            )
-            aplicar(geometria["atual"])   # estimada, ou já medida num período anterior
-            return cartao(ft.Column(data="comparativo_por_categoria", spacing=16, controls=[
-                ft.Column(spacing=2, controls=[
-                    ft.Text("Comparativo por categoria", size=20, weight=ft.FontWeight.BOLD,
-                            color=cores.texto_principal),
-                    ft.Text("Total de cada categoria no ano" if modo == "anual" else "Total de cada categoria no mês",
-                            size=14, color=cores.texto_secundario),
-                ]),
-                # A faixa fica junto da área, fora da rolagem e sem o espaçamento do cartão.
-                ft.Column(spacing=0, controls=[area_rolavel, faixa_de_medicao()]),
-            ]))
+            return cartao(ft.Column(spacing=16, data="gastos_por_categoria", controls=[titulo, camada, nota]))
 
         def bloco_comparacao(total):
             modo, ano, mes = periodo_atual()
@@ -8245,7 +8194,7 @@ def main(page: ft.Page):
             total, pago = database.resumo_do_periodo(usuario_atual["id"], inicio, fim)
             # Sino 6.12 (Etapa 8, V7): contas com valor pendente, contadas à parte.
             pendentes = database.pendentes_do_periodo(usuario_atual["id"], inicio, fim)
-            # Rosca e comparativo (5.48) com os mesmos dados, ordem e cores.
+            # Rosca e lista comparativa (GR01) com os mesmos dados, ordem e cores.
             distribuicao = distribuicao_por_categoria(
                 database.gastos_por_categoria(usuario_atual["id"], inicio, fim),
                 database.cores_de_exibicao(database.listar_categorias(usuario_atual["id"])),
@@ -8254,9 +8203,9 @@ def main(page: ft.Page):
             pendentes_por_categoria = database.pendentes_por_categoria(usuario_atual["id"], inicio, fim)
             for item in distribuicao:
                 item["pendentes"] = pendentes_por_categoria.get(item["categoria_id"], 0)
-            # 6.13 (E4): cabeçalho com Mensal/Anual e o período; resumo em degradê;
-            # Evolução e Gastos por categoria lado a lado em janela larga; comparativo
-            # em largura total; comparação com o período anterior numa faixa compacta.
+            # 6.13 (E4): cabeçalho com Mensal/Anual e o período; resumo em degradê; comparação com o
+            # período anterior numa faixa compacta. GR01/GR02 (27/11/2026): "Gastos por categoria"
+            # (rosca + lista comparativa) e, logo abaixo, "Evolução dos gastos", ambos em largura total.
             layout = layout_do_grafico(page.width)
             controles_do_periodo = [
                 alternador((("mensal", "Mensal"), ("anual", "Anual")), estado["modo"], escolher_modo),
@@ -8270,18 +8219,10 @@ def main(page: ft.Page):
                     ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[controles_do_periodo[0]]),
                     controles_do_periodo[1],
                 ]))
-            evolucao = bloco_evolucao()
-            categorias = bloco_categorias(total, distribuicao, pendentes)
-            if layout["topo_lado_a_lado"]:
-                evolucao.expand = categorias.expand = 1
-                topo = [ft.Row(spacing=16, vertical_alignment=ft.CrossAxisAlignment.START,
-                               controls=[evolucao, categorias])]
-            else:
-                topo = [evolucao, categorias]
             corpo.controls = [
                 bloco_resumo(total, pago, pendentes),
-                *topo,
-                *([bloco_comparativo_categorias(distribuicao)] if total else []),   # some sem contas
+                bloco_categorias(total, distribuicao, pendentes),
+                bloco_evolucao(),
                 bloco_comparacao(total),
             ]
             if not total and not pendentes:

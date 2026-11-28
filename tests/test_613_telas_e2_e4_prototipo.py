@@ -100,11 +100,15 @@ class TestDisposicoes(unittest.TestCase):
         self.assertFalse(main.categoria_em_linha(320))
 
     def test_layout_do_grafico(self):
+        # GR01/GR02 (27/11/2026): Evolução e Gastos por categoria não ficam mais lado a lado (cada um ocupa a
+        # largura toda); a lista fica ao lado da rosca em janela larga.
         largo = main.layout_do_grafico(1000)
-        self.assertTrue(largo["topo_lado_a_lado"] and largo["resumo_em_linha"] and largo["cabecalho_em_linha"])
+        self.assertTrue(largo["legenda_ao_lado"] and largo["resumo_em_linha"] and largo["cabecalho_em_linha"])
+        self.assertNotIn("topo_lado_a_lado", largo)
         estreito = main.layout_do_grafico(380)
-        self.assertFalse(estreito["topo_lado_a_lado"] or estreito["resumo_em_linha"] or estreito["legenda_ao_lado"])
-        self.assertTrue(main.layout_do_grafico(None)["topo_lado_a_lado"])
+        self.assertFalse(estreito["resumo_em_linha"] or estreito["legenda_ao_lado"])
+        self.assertTrue(estreito["estreito"])
+        self.assertTrue(main.layout_do_grafico(None)["legenda_ao_lado"])
 
 
 class TestLegendaCompacta(unittest.TestCase):
@@ -386,6 +390,9 @@ class TestGrafico(BaseTelas):
         self.assertIn("1 conta com valor pendente, fora do total.", " ".join(textos))
 
     def test_legenda_compacta_e_detalhamento_completo(self):
+        # GR01 (27/11/2026): a legenda compacta ("Outras" + "Ver todas") e o comparativo foram unificados
+        # numa lista com TODAS as categorias, uma a uma, numa área com rolagem própria (GR04). A função
+        # legenda_compacta continua testada em TestLegendaCompacta; a tela não agrupa mais.
         self.popular_muitas()
         self.abrir()
         inicio, fim = main.intervalo_do_periodo("mensal", 2026, 9)
@@ -397,41 +404,40 @@ class TestGrafico(BaseTelas):
             i["pendentes"] = pendentes.get(i["categoria_id"], 0)
         self.assertEqual(len(distribuicao), 31)
         self.assertEqual(distribuicao[-1]["pendentes"], 1)   # a variável sem categoria, contada à parte
-        legenda = [c.data[1] for c in self.controles(ft.Container)
-                   if isinstance(c.data, tuple) and c.data[0] == "linha_legenda"]
-        self.assertEqual(legenda, [i["categoria_id"] for i in distribuicao[:6]] + ["outras", None])
-        self.assertIn("Outras (24)", self.textos())
+        linhas = [c for c in self.controles(ft.Container)
+                  if isinstance(c.data, tuple) and c.data[0] == "linha_categoria"]
+        self.assertEqual([c.data[1] for c in linhas], [i["categoria_id"] for i in distribuicao])
+        self.assertNotIn("Outras (24)", self.textos())
+        self.assertEqual(self.com_data("ver_todas_as_categorias"), [])
         self.assertIn("31 categorias", self.textos())
-        # Comparativo: todas as categorias, uma a uma (nenhuma some no agrupamento).
-        graficos = [g for g in self.controles(fch.BarChart) if g.bottom_axis.labels
-                    and isinstance(getattr(g.bottom_axis.labels[0].label, "content", None), ft.TextButton)]
-        rotulos = [g.bottom_axis.labels[0].label.content for g in graficos]
-        self.assertEqual([r.data[1] for r in rotulos], [i["categoria_id"] for i in distribuicao])
-        # "Ver todas as categorias": detalhamento completo, na ordem da distribuição.
-        ver_todas = self.com_data("ver_todas_as_categorias")[0]
-        self.assertIn("Ver todas as categorias (31)", self.textos([ver_todas]))
-        self.clicar(ver_todas)
-        dialogo = self.dialogos[-1]
-        linhas = [c.data[1] for c in percorrer(dialogo.content)
-                  if isinstance(getattr(c, "data", None), tuple) and c.data[0] == "linha_legenda"]
-        self.assertEqual(linhas, [i["categoria_id"] for i in distribuicao])
-        for i in distribuicao:
-            self.assertIn(main.texto_valor_do_periodo(i["total"], i.get("pendentes", 0)), self.textos([dialogo]))
+        for i in distribuicao:   # cada valor (com a contagem das pendentes) aparece na lista
+            self.assertIn(main.texto_valor_do_periodo(i["total"], i.get("pendentes", 0)), self.textos(linhas))
+        area = self.com_data("area_da_lista_de_categorias")[0]
+        self.assertEqual(area.height, main.ALTURA_LISTA_CATEGORIAS)
+        # Uma fatia por categoria com valor, na mesma ordem e cor das linhas.
+        rosca = self.controles(fch.PieChart)[0]
+        self.assertEqual([s.color for s in rosca.sections],
+                         [i["cor_exibicao"] for i in distribuicao if i["total"]])
 
     def test_janela_estreita_legenda_em_duas_linhas(self):
+        # GR01: no cartão estreito, cada categoria em três linhas -- ícone e nome; valor e percentual; a
+        # barra na largura toda.
         self.pagina.width = 320
         self.popular_muitas()
         self.abrir()
         self.assertTrue(main.layout_do_grafico(320)["estreito"])
-        linhas = [c for c in self.controles(ft.Container) if isinstance(c.data, tuple) and c.data[0] == "linha_legenda"]
-        self.assertEqual(len(linhas), 8)
+        linhas = [c for c in self.controles(ft.Container)
+                  if isinstance(c.data, tuple) and c.data[0] == "linha_categoria"]
+        self.assertEqual(len(linhas), 31)
         for linha in linhas:
-            marcador, nome_e_valor, percentual = linha.content.controls
-            nome, valor = nome_e_valor.controls
-            self.assertTrue(nome_e_valor.expand)
+            icone_e_nome, valor_e_percentual, barra = linha.content.controls
+            nome = icone_e_nome.controls[1]
+            valor, percentual = valor_e_percentual.controls
+            self.assertTrue(nome.expand)
             self.assertIsNone(nome.max_lines)
             self.assertTrue(valor.value.startswith("R$"))
             self.assertTrue(percentual.value.endswith("%"))
+            self.assertIsInstance(barra, ft.ProgressBar)
 
     def test_alternadores_sao_botoes(self):
         self.abrir()

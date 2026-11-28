@@ -370,3 +370,57 @@ cuja disposição a autora trocou). Capturas: `provas/refino_20261127/capturas/A
 **Encerramento:** Supercontas encerradas no protótipo isolado (commit e tag `f1-avista-supercontas-final`,
 checkpoint `recuperacao/checkpoint_supercontas_final_20261127/`). Integração, migração e publicação continuam
 dependendo de autorização expressa.
+
+## 12. Refinamento da tela Gráfico — GR01 a GR04 (27/11/2026)
+
+Autorizado pela autora em 27/11/2026, só no ambiente isolado, depois do encerramento das Supercontas
+(`f1-avista-supercontas-final`). Só apresentação e interação: nenhuma consulta, regra ou cálculo mudou
+(`database/` sem nenhuma linha alterada; a tela usa as mesmas `resumo_do_periodo`, `gastos_por_categoria`,
+`pendentes_por_categoria`, `distribuicao_por_categoria`, `texto_valor_do_periodo` e `formatar_moeda`).
+
+Ordem da tela: cabeçalho e período; resumo verde; **Gastos por categoria**; **Evolução dos gastos**;
+comparação com o período anterior; navegação inferior.
+
+| # | Ajuste | Implementação |
+|---|---|---|
+| GR01 | Painel único "Gastos por categoria" | Rosca à esquerda (total no centro) e lista comparativa à direita, com TODAS as categorias do período: ícone (cor de exibição + emoji cadastrados), nome inteiro (quebra linha, nunca cortado), valor, percentual sobre o TOTAL do período e barra horizontal (`ProgressBar`) na cor da categoria, na escala comum (`fracao_da_barra`: o maior valor = barra cheia). Ordem de RF22 (maior para menor; "Sem categoria" sempre por último, cinza). Uma fatia por categoria com valor, na mesma ordem e cor das linhas. Saem o "Comparativo por categoria" (5.48), a legenda compacta ("Outras (N)") e o diálogo "Ver todas as categorias". Cartão estreito (< 340 px internos): ícone e nome; valor e percentual; barra na largura toda (a mesma trilha em todas as linhas). |
+| GR02 | Evolução logo abaixo, em largura total | Os dois cartões não ficam mais lado a lado. Mesmo gráfico, períodos, cores, destaque e rótulos; com espaço (≥ 700 px internos), colunas de 56 px e área de 260 px (antes 46 e 230). |
+| GR03 | Dica das fatias | `PieChart.on_event` (recurso nativo do flet-charts 0.86.5; nenhuma dependência nova): passar o mouse (ou tocar) numa fatia mostra cor, nome, valor e percentual perto do ponteiro; trocar de fatia atualiza; furo central, fora das fatias ou sair da rosca esconde. A dica fica numa camada por cima da rosca e da lista, dentro de `TransparentPointer` (não intercepta o mouse), posicionada por `posicao_da_dica`: à direita/abaixo do cursor, senão à esquerda, senão abaixo/acima — sempre dentro do cartão (logo, da janela) e nunca sob o ponteiro. Temas claro e escuro (fundo de diálogo, texto principal, contraste verificado). |
+| GR04 | Rolagem independente da lista | Lista numa `Column` com `ft.Scrollbar(thumb_visibility=True, interactive=True)`: barra sempre visível à direita quando há excedente, arrastável, roda do mouse e toque. Área de 344 px (cerca de 7 categorias no largo, 4 no estreito); com menos linhas, altura natural (`altura_da_lista_de_categorias`). A rosca fica fora da rolagem, parada e centrada na vertical da área (medido: centros em y = 554,5 nas duas). Todas as categorias acessíveis, sem limite. A rolagem geral da tela continua. |
+
+### Decisões complementares (para validação da autora)
+
+| # | Questão | Adotada | Motivo e impacto |
+|---|---|---|---|
+| GR-1 | "Outras" na rosca | Removido: uma fatia por categoria. | A dica identifica cada fatia; com "Outras", fatia e linha não corresponderiam. A função `legenda_compacta` (e seus testes) fica no código, sem uso pela tela. |
+| GR-2 | "Ver todas as categorias" | Removido. | A lista rolável já mostra todas; o diálogo seria redundante. |
+| GR-3 | "Sem categoria" na ordem | Sempre por último (RF22), mesmo que o valor seja maior que o de outras. | "Preservar a apresentação do agrupamento Sem categoria"; é a regra vigente desde a 5.25. |
+| GR-4 | Percentual muito pequeno | "< 0,1%" quando o valor existe mas arredondaria para 0% (`percentual_da_categoria`); categoria só com pendentes: "—" e barra vazia (como antes). | "0%" sugeria gasto nulo. Demais percentuais com o formato de sempre (5.28). |
+| GR-5 | Contorno das barras | Sem contorno (as colunas do comparativo tinham, F8). | Valor e percentual estão sempre em texto ao lado (contraste 4,5:1 verificado pela varredura), como nas fatias da rosca; a barra é complemento visual. Reversível: o contorno pode voltar se preferir. |
+| GR-6 | Rolagem encadeada | Com o cursor sobre a lista, a roda rola a lista; ao chegar ao início/fim, a roda passa a rolar a tela (comportamento padrão do Flutter/navegadores). Sobre a rosca ou fora da lista, rola a tela. | Evita "prender" a tela; nenhum conflito observado (capturas B05/B06). |
+| GR-7 | Acesso por teclado | Os rótulos-botão do comparativo (foco pelo Tab e aviso) saíram com ele; nome, valor e percentual de cada categoria agora são texto da lista (leitores de tela). A dica é de mouse/toque. | A informação da dica está toda na lista. |
+| GR-8 | Total no centro da rosca pequena | Fonte 14 (em vez de 16) quando a rosca tem menos de 220 px (janelas estreitas). | O total não encostava mais na borda do furo a 320 px. |
+| GR-9 | Altura da área | 344 px. | Equilíbrio entre a rosca (240 px) e a lista na janela de 1000 px; ajustável. |
+
+### Limitações técnicas
+
+- O `PieChart` do flet-charts não tem dica própria; a dica é um controle do Sino posicionado pelas coordenadas do
+  evento. Sua altura é estimada pelo tamanho do nome (`altura_estimada_da_dica`); com nomes de três linhas, a
+  posição pode ficar alguns pixels acima/abaixo do ideal (continua dentro do cartão).
+- A posição da rosca na camada da dica usa a medição real da camada (`on_size_change`); antes da primeira medição,
+  usa a área da rosca.
+
+### Testes
+
+- `tests/test_grafico.py`: 13 testes novos (GR01–GR04, funções puras, posição da dica em grade de centenas de cursores) e
+  4 reescritos (legenda larga/estreita, valores extremos, evolução). **Removidos com o painel eliminado (27):**
+  os testes de tela do "Comparativo por categoria" (colunas, rótulos-botão, aviso, medição invisível, largura por
+  categoria, rolagem horizontal híbrida e foco). O que continua valendo deles foi reescrito sobre a lista
+  (dados/ordem/cores da rosca, totais do mês e do ano, escala comum, sumiço sem contas, muitas categorias, nomes
+  longos, valores extremos). As funções puras do comparativo e seus 23 testes (`test_comparativo_categoria.py`)
+  ficam intactos.
+- Atualizados: `test_613_telas_e2_e4_prototipo.py` (disposição, lista completa no lugar de "Outras"/"Ver todas",
+  estreito), `test_legibilidade_temas.py` (dica da fatia nas vistas e com contraste verificado; nenhuma subárvore
+  ignorada), `test_legibilidade_rnf09.py` (linhas da lista), `test_612_variavel_telas.py` ("Valor pendente" na lista).
+- Cenário de conferência: `iniciar_cenario_categorias.sh` (banco separado, usuária `categorias@exemplo.invalid`).
+  Capturas: `provas/refino_20261127/capturas/B*`; cálculos: `provas/refino_20261127/logs/conferencia_calculos.txt`.

@@ -24,6 +24,7 @@ import io
 import os
 import re
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr
 
 import flet_charts as fch
@@ -305,13 +306,19 @@ class TesteDeLegibilidade(TesteDeSessao):
 
         self.clicar(pagina, self.clicavel_com_texto(pagina, "Gráfico"))
         self.registrar(pagina, "Gráfico mensal", paleta)
-        # Sino 6.9 (F8): aviso do comparativo (SnackBar) ao ativar um rótulo.
-        rotulo = next(c for c in self.todos(pagina) if isinstance(c, ft.TextButton)
-                      and isinstance(c.data, tuple) and c.data[0] == "rotulo_do_comparativo")
-        self.clicar(pagina, rotulo)
-        self.assertTrue(any(isinstance(d, ft.SnackBar) and d.open for d in pagina.dialogos))
-        self.registrar(pagina, "Gráfico/aviso do comparativo", paleta)
-        self.fechar_dialogos(pagina)
+        # GR03 (27/11/2026): a dica da fatia (passar o mouse ou tocar), no lugar do aviso do antigo
+        # comparativo (Sino 6.9, F8), que saiu da tela com o comparativo.
+        rosca = next(c for c in self.todos(pagina) if isinstance(c, fch.PieChart))
+        rosca.on_event(mock.Mock(type=fch.ChartEventType.POINTER_HOVER, section_index=0, local_x=40.0, local_y=60.0))
+        dica = next(c for c in self.todos(pagina) if isinstance(c, ft.TransparentPointer)
+                    and isinstance(c.data, tuple) and c.data[0] == "dica_da_fatia")
+        self.assertTrue(dica.visible)
+        self.assertTrue([t for t in percorrer_com_fundo(dica, paleta["fundo_card"])
+                         if isinstance(t[0], ft.Text) and t[0].value])
+        # Contraste da dica verificado já (a tela é redesenhada adiante e a dica volta a ficar oculta).
+        self.assertEqual(self.problemas_das_vistas([("Gráfico/dica da fatia", paleta, dica, paleta["fundo_card"])],
+                                                   True), [])
+        self.registrar(pagina, "Gráfico/dica da fatia", paleta)
         self.clicar(pagina, self.clicavel_com_texto(pagina, "Anual"))
         self.registrar(pagina, "Gráfico anual", paleta)
 
@@ -668,8 +675,9 @@ class TestMedicaoInvisivel(TesteDeLegibilidade):
         self.assertEqual(len(self.problemas(escondido)), 1)
 
     def test_faixa_do_comparativo_no_app(self):
-        # A faixa real do Gráfico atende às três condições e não tem nada focável;
-        # é a única subárvore que a varredura deixa de percorrer.
+        # GR01 (27/11/2026): o comparativo (e com ele a faixa técnica de medição) saiu do Gráfico. A varredura
+        # agora percorre TODA a tela: nenhuma subárvore é ignorada. A regra da faixa continua coberta pelos
+        # testes acima, com controles montados à mão.
         def arvore(controle):
             yield controle
             for filho in filhos(controle):
@@ -681,14 +689,10 @@ class TestMedicaoInvisivel(TesteDeLegibilidade):
         self.clicar(pagina, self.clicavel_com_texto(pagina, "Gráfico"))
         tudo = [c for raiz in pagina.controls for c in arvore(raiz)]
         faixas = [c for c in tudo if isinstance(c, ft.Container) and c.data == main.MARCA_MEDICAO_INVISIVEL]
-        self.assertEqual(len(faixas), 1)
-        self.assertTrue(e_medicao_invisivel(faixas[0]))
-        dentro = list(arvore(faixas[0]))
-        self.assertTrue(any(isinstance(c, ft.Text) for c in dentro))
-        self.assertFalse(any(isinstance(c, (ft.Button, ft.TextButton, ft.IconButton, ft.OutlinedButton,
-                                            ft.TextField, ft.Dropdown)) for c in dentro))
-        ignorados = {id(c) for c in tudo} - {id(c) for raiz in pagina.controls for c, _ in percorrer_com_fundo(raiz, "#000000")}
-        self.assertEqual(ignorados, {id(c) for c in dentro})
+        self.assertEqual(faixas, [])
+        ignorados = {id(c) for c in tudo} - {id(c) for raiz in pagina.controls
+                                             for c, _ in percorrer_com_fundo(raiz, "#000000")}
+        self.assertEqual(ignorados, set())
 
 
 class TestContrasteDoComparativo(TesteDeLegibilidade):
@@ -775,28 +779,30 @@ class TestContrasteDoComparativo(TesteDeLegibilidade):
         self.assertEqual(len(problemas), 2)   # o botão e o texto dentro dele
 
     def test_vistas_reais_cobrem_colunas_com_contorno_e_aviso(self):
-        # A aprovação das telas não é vazia: o Gráfico real tem o comparativo,
-        # com contorno em todas as colunas, e o aviso entra nas vistas.
+        # GR01/GR03 (27/11/2026): o comparativo (colunas com contorno e aviso) saiu do Gráfico; a aprovação das
+        # telas continua não vazia: a vista real do Gráfico tem a lista com uma barra por categoria, cada uma
+        # acompanhada do valor e do percentual em texto (verificados a 4,5:1 pela varredura), e a dica da fatia
+        # entra nas vistas. As regras do contorno (acima) continuam testadas com controles montados à mão.
         self.popular(self.bia)
         pagina, _ = self.abrir_app()
         self.entrar(pagina, "bia@sino.com", "senha5678")
         self.percorrer_app(pagina, CLARO)
         locais = {local for local, _, _, _ in self.vistas}
-        self.assertIn("Gráfico/aviso do comparativo [diálogo]", locais)
-        graficos = [c for local, _, raiz, fundo in self.vistas if local == "Gráfico mensal"
-                    for c, _ in percorrer_com_fundo(raiz, fundo) if isinstance(c, fch.BarChart)]
-        comparativo = [g for g in graficos if g.groups and g.groups[0].rods[0].border_side is not None]
-        # Sino 6.9 (F7-A2): um gráfico por categoria, todos varridos, com a mesma escala.
-        self.assertGreaterEqual(len(comparativo), 2)
-        self.assertTrue(all(len(g.groups) == 1 and len(g.groups[0].rods) == 1 for g in comparativo))
-        self.assertEqual(len({g.max_y for g in comparativo}), 1)
-        self.assertTrue(all(r.border_side.width >= 1 and r.border_side.color == CLARO["texto_principal"]
-                            for g in comparativo for grupo in g.groups for r in grupo.rods))
-        rotulos = [l.label for g in comparativo for l in g.bottom_axis.labels]
-        self.assertTrue(all(isinstance(c, ft.Container) and isinstance(c.content, ft.TextButton) for c in rotulos))
-        abaixo = [r.color for g in comparativo for grupo in g.groups for r in grupo.rods
-                  if contraste(cor_solida(r.color, "#FFFFFF"), "#FFFFFF") < MINIMO_NAO_TEXTO]
-        self.assertTrue(abaixo)   # há preenchimento pastel: o contorno é que garante os 3:1
+        self.assertIn("Gráfico/dica da fatia", locais)
+        controles = [c for local, _, raiz, fundo in self.vistas if local == "Gráfico mensal"
+                     for c, _ in percorrer_com_fundo(raiz, fundo)]
+        linhas = [c for c in controles if isinstance(c, ft.Container) and isinstance(c.data, tuple)
+                  and c.data[0] == "linha_categoria"]
+        self.assertGreaterEqual(len(linhas), 2)
+        for linha in linhas:
+            dentro = [c for c, _ in percorrer_com_fundo(linha, CLARO["fundo_card"])]
+            barras = [c for c in dentro if isinstance(c, ft.ProgressBar)]
+            textos = [c.value for c in dentro if isinstance(c, ft.Text) and c.value]
+            self.assertEqual(len(barras), 1)
+            self.assertTrue(any(t.startswith("R$") or t == main.TEXTO_VALOR_PENDENTE for t in textos))
+            self.assertTrue(any(t.endswith("%") or t == "—" for t in textos))
+        self.assertEqual([c for c in controles if isinstance(c, fch.BarChart)
+                          and c.groups and c.groups[0].rods[0].border_side is not None], [])
 
 
 class TestTemaDoFlet(unittest.TestCase):

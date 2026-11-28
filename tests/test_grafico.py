@@ -8,7 +8,6 @@ e o fluxo real da tela com uma página falsa sobre um banco temporário v7.
 Hoje fixo em 15/09/2026. Nenhuma janela é aberta.
 """
 
-import asyncio
 import os
 import sys
 import unittest
@@ -30,8 +29,9 @@ import main  # noqa: E402
 def percorrer(controle):
     """
     Controles VISÍVEIS da árvore: como test_tela_principal.percorrer, sem a faixa
-    de medição invisível do comparativo (Sino 6.9, F6), que repete os nomes e
-    os valores só para medi-los. A faixa é examinada à parte (faixa_de_medicao).
+    de medição invisível do antigo comparativo (Sino 6.9, F6). GR01 (27/11/2026):
+    o comparativo saiu da tela; a exclusão fica como proteção (nenhuma faixa deve
+    aparecer -- conferido em test_gr01_um_painel_sem_comparativo_separado).
     """
     if isinstance(controle, ft.Container) and controle.data == main.MARCA_MEDICAO_INVISIVEL:
         return
@@ -315,16 +315,33 @@ class TestTelaGrafico(TesteComBancoTemporario):
         self.assertIn("Comparado a agosto", textos)
         self.assertIn("▲ 55%", textos)
         self.assertIn("(R$ 550,00 a mais)", textos)
+    # ------------------------------------------- lista comparativa (GR01, 27/11/2026)
+    # A legenda compacta (6.13, E4: seis maiores + "Outras" + "Ver todas") e o "Comparativo por categoria"
+    # (5.48) foram unificados, por decisão da autora, em "Gastos por categoria": rosca + lista de TODAS as
+    # categorias com barras horizontais. Os testes abaixo verificam, na nova lista, o que os da legenda
+    # verificavam (nome inteiro, valor e percentual alinhados, rosca maior em janela larga, disposição
+    # estreita).
+    def linhas_da_lista(self):
+        return [c for c in self.controles(ft.Container)
+                if isinstance(c.data, tuple) and c.data[0] == "linha_categoria"]
+
+    @staticmethod
+    def partes(linha):
+        """(nome, valor, percentual, barra, marcador) de uma linha da lista."""
+        textos = [t for t in percorrer(linha) if isinstance(t, ft.Text)]
+        barra = next(c for c in percorrer(linha) if isinstance(c, ft.ProgressBar))
+        marcador = next(c for c in percorrer(linha) if isinstance(c, ft.Container) and c is not linha
+                        and c.width is not None and c.width == c.height)
+        return (*textos[-3:], barra, marcador)
+
     def legenda(self, nome):
-        """(nome, valor, percentual) da linha da legenda com esse nome."""
-        linha = next(c for c in self.controles(ft.Row)
-                     if len(c.controls) == 4 and isinstance(c.controls[1], ft.Text) and c.controls[1].value == nome)
-        return linha.controls[1:]
+        """(nome, valor, percentual) da linha da lista com esse nome."""
+        linha = next(l for l in self.linhas_da_lista() if self.partes(l)[0].value == nome)
+        return self.partes(linha)[:3]
 
     def test_legenda_em_colunas_proximas_e_rosca_maior_em_janela_larga(self):
-        # 6.13 (E4): em janela larga, "Gastos por categoria" divide a linha com "Evolução"; a legenda
-        # fica ao lado da rosca, com o nome ocupando o espaço livre. Nome nunca cortado, valor e
-        # percentual alinhados à direita em colunas de largura fixa.
+        # GR01: em janela larga, a lista fica à direita da rosca, com o nome ocupando o espaço livre. Nome
+        # nunca cortado, valor e percentual alinhados à direita (percentual em coluna de largura fixa).
         nome_longo = "Assinaturas e serviços online"[:30].ljust(30, "x")
         self.assertEqual(len(nome_longo), 30)
         categoria = db.criar_categoria(self.uid, nome_longo, "📺")
@@ -334,18 +351,25 @@ class TestTelaGrafico(TesteComBancoTemporario):
         rosca = self.controles(fch.PieChart)[0]
         tamanho = main.layout_do_grafico(self.pagina.width)["tamanho_rosca"]
         self.assertEqual((rosca.width, rosca.height), (tamanho, tamanho))
+        self.assertEqual(tamanho, main.GRAFICO_ROSCA_AO_LADO)
+        self.assertTrue(main.layout_do_grafico(self.pagina.width)["legenda_ao_lado"])
         linhas = [self.legenda(nome) for nome in ("Casa", "Lazer", nome_longo, "Sem categoria")]
         for nome, valor, percentual in linhas:
-            self.assertEqual((valor.width, percentual.width), (112, 56))   # colunas alinhadas
+            self.assertEqual(percentual.width, 56)                       # coluna alinhada
+            self.assertEqual((valor.text_align, percentual.text_align), (ft.TextAlign.RIGHT, ft.TextAlign.RIGHT))
             self.assertTrue(nome.expand)
             self.assertIsNone(nome.max_lines)  # nunca cortado: sem limite de linhas
             self.assertFalse(nome.no_wrap)     # e com quebra de linha permitida
-            self.assertEqual(valor.text_align, ft.TextAlign.RIGHT)
         self.assertEqual(linhas[2][0].value, nome_longo)  # nome completo
+        cartao = next(c for c in self.controles(ft.Column) if c.data == "gastos_por_categoria")
+        disposicao = next(c for c in percorrer(cartao) if isinstance(c, ft.Row) and rosca in list(percorrer_tudo(c)))
+        self.assertEqual(disposicao.vertical_alignment, ft.CrossAxisAlignment.CENTER)   # rosca centrada na vertical
+        self.assertTrue(disposicao.controls[1].expand)                                 # a lista ocupa o resto
+
     def test_janela_estreita_legenda_embaixo_com_quebra_de_linha(self):
-        # 6.13 (E4): em janela estreita a legenda fica embaixo da rosca (Column), com o nome
-        # ocupando o espaço e quebrando linha.
-        self.pagina.width = 560   # cartão em largura total, legenda embaixo (abaixo de ~424 px, em duas linhas)
+        # GR01: em janela estreita a lista fica embaixo da rosca (Column). Cartão estreito: ícone e nome numa
+        # linha (o nome com a largura livre), valor e percentual embaixo e a barra na largura toda.
+        self.pagina.width = 560
         self.entrar_e_abrir_grafico()
         rosca = self.controles(fch.PieChart)[0]
         self.assertEqual(rosca.width, main.layout_do_grafico(560)["tamanho_rosca"])
@@ -353,11 +377,24 @@ class TestTelaGrafico(TesteComBancoTemporario):
         nome, valor, percentual = self.legenda("Casa")
         self.assertTrue(nome.expand)          # ocupa o espaço e quebra linha
         self.assertIsNone(nome.width)
-        self.assertEqual((valor.width, percentual.width), (112, 56))
+        self.assertEqual(percentual.width, 56)
         cartao = next(c for c in self.controles(ft.Column) if c.data == "gastos_por_categoria")
-        corpo = cartao.controls[1]
-        self.assertIsInstance(corpo, ft.Column)   # rosca em cima, legenda embaixo
+        camada = next(c for c in percorrer(cartao) if isinstance(c, ft.Stack) and c.data == "camada_da_dica")
+        corpo = camada.controls[0]
+        self.assertIsInstance(corpo, ft.Column)   # rosca em cima, lista embaixo
         self.assertIn(rosca, list(percorrer_tudo(corpo.controls[0])))
+        self.assertEqual(corpo.controls[1].data, "area_da_lista_de_categorias")
+        # Cartão estreito (320 px): três linhas por categoria; a barra é filha direta (largura toda).
+        self.pagina.width = 320
+        self.pagina.on_resize(Evento(self.pagina))
+        linha = self.linhas_da_lista()[0]
+        nome, valor, percentual, barra, _ = self.partes(linha)
+        self.assertEqual((nome.value, valor.value, percentual.value), ("Casa", "R$ 1.000,00", "64,5%"))
+        self.assertIn(barra, linha.content.controls)
+        segunda = linha.content.controls[1]
+        self.assertEqual(segunda.controls, [valor, percentual])
+        self.assertTrue(valor.expand)
+
     def test_redimensionar_redesenha_so_quando_o_layout_muda(self):
         # 6.13 (E4): redesenha só quando muda a disposição (layout_do_grafico); a rosca segue o
         # tamanho da disposição.
@@ -416,175 +453,291 @@ class TestTelaGrafico(TesteComBancoTemporario):
                 self.assertEqual(nomes[-1], "Sem categoria")
                 self.assertEqual(secoes[-1][1], cores.sem_categoria)
 
-    # ------------------------------------------- comparativo (5.48; Sino 6.9, F3-B; um gráfico por categoria, F7-A2)
-    def cartao_do_comparativo(self):
-        return next((c for c in self.controles(ft.Container)
-                     if getattr(c.content, "data", None) == "comparativo_por_categoria"), None)
+    # ------------------------------------------- Gastos por categoria unificado (GR01-GR04, 27/11/2026)
+    # O "Comparativo por categoria" (5.48; Sino 6.9, F3-F7: colunas, rótulos-botão, medição invisível e
+    # rolagem horizontal) foi eliminado por decisão da autora: as informações dele (valor de cada categoria
+    # na escala comum, com os dados, a ordem e as cores da rosca) estão agora na lista de "Gastos por
+    # categoria". Os testes desta seção verificam o painel unificado.
+    def cartao_de_gastos(self):
+        return next(c for c in self.controles(ft.Column) if c.data == "gastos_por_categoria")
 
-    def graficos_do_comparativo(self):
-        """Um BarChart por categoria (F7-A2), na ordem da tela."""
-        return [c for c in percorrer(self.cartao_do_comparativo()) if isinstance(c, fch.BarChart)]
+    def lista_completa(self):
+        """[(nome, valor, percentual, fração da barra, cor da barra, cor do marcador)] na ordem da tela."""
+        resultado = []
+        for linha in self.linhas_da_lista():
+            nome, valor, percentual, barra, marcador = self.partes(linha)
+            resultado.append((nome.value, valor.value, percentual.value, barra.value, barra.color, marcador.bgcolor))
+        return resultado
 
-    def colunas_do_comparativo(self):
-        graficos = self.graficos_do_comparativo()
-        botoes = [g.bottom_axis.labels[0].label.content for g in graficos]   # Container -> TextButton (F4)
-        return graficos, [g.groups[0].rods[0] for g in graficos], [b.content.value for b in botoes]
+    def caixa_da_dica(self):
+        return next(c for c in self.controles(ft.TransparentPointer)
+                    if c.data == "dica_da_fatia" or (isinstance(c.data, tuple) and c.data[0] == "dica_da_fatia"))
 
-    def botoes_do_comparativo(self):
-        return [g.bottom_axis.labels[0].label.content for g in self.graficos_do_comparativo()]
+    def evento_da_rosca(self, tipo, indice, x=100.0, y=50.0):
+        rosca = self.controles(fch.PieChart)[0]
+        rosca.on_event(mock.Mock(type=tipo, section_index=indice, local_x=x, local_y=y))
 
-    def test_comparativo_logo_depois_de_gastos_por_categoria(self):
+    def test_gr01_um_painel_sem_comparativo_separado(self):
         self.entrar_e_abrir_grafico()
-        cartao = self.cartao_do_comparativo()
-        self.assertIsNotNone(cartao)
-        secoes = next(c.controls for c in self.controles(ft.Column) if cartao in c.controls)
-        posicao = secoes.index(cartao)
-        anterior = list(percorrer(secoes[posicao - 1]))
-        self.assertTrue(any(isinstance(c, fch.PieChart) for c in anterior))
-        self.assertIn("Gastos por categoria", [getattr(c, "value", None) for c in anterior])
-        self.assertIn("Comparado a agosto", [getattr(c, "value", None) for c in percorrer(secoes[posicao + 1])])
-        textos_do_cartao = [getattr(c, "value", None) for c in percorrer(cartao)]
-        self.assertIn("Comparativo por categoria", textos_do_cartao)
+        textos = self.textos()
+        self.assertIn("Gastos por categoria", textos)
+        self.assertNotIn("Comparativo por categoria", textos)
+        self.assertFalse([c for c in self.controles() if getattr(c, "data", None) in (
+            "comparativo_por_categoria", "rolagem_do_comparativo", "ver_todas_as_categorias",
+            main.MARCA_MEDICAO_INVISIVEL)])
+        self.assertFalse([c for c in self.controles() if isinstance(getattr(c, "data", None), tuple)
+                          and c.data[0] in ("rotulo_do_comparativo", "linha_legenda")])
+        self.assertEqual(len(self.controles(fch.BarChart)), 1)           # só a evolução
+        self.assertEqual(len(self.controles(fch.PieChart)), 1)
+        self.assertNotIn("Outras", " ".join(t for t in textos if t))     # sem agrupamento artificial
 
-    def test_comparativo_com_os_dados_ordem_e_cores_da_rosca_no_mensal_e_no_anual(self):
+    def test_gr01_dados_ordem_e_cores_da_rosca_no_mensal_e_no_anual(self):
         self.entrar_e_abrir_grafico()
-        for modo, subtitulo in (("mensal", "Total de cada categoria no mês"),
-                                ("anual", "Total de cada categoria no ano")):
+        for modo, ano, mes in (("mensal", 2026, 9), ("anual", 2026, None)):
             with self.subTest(modo=modo):
                 if modo == "anual":
                     self.clicar(self.clicavel_com_texto("Anual"))
-                secoes_da_rosca, nomes_da_legenda = self.rosca_e_legenda()
-                _, colunas, rotulos = self.colunas_do_comparativo()
-                self.assertEqual([(c.to_y, c.color) for c in colunas], secoes_da_rosca)
-                self.assertEqual(rotulos, nomes_da_legenda)
-                self.assertEqual((rotulos[-1], colunas[-1].color), ("Sem categoria", cores.sem_categoria))
-                self.assertIn(subtitulo, [getattr(c, "value", None) for c in percorrer(self.cartao_do_comparativo())])
-        # Totais esperados: setembro (Casa 1000, Lazer 490, Sem 60) e 2026 (Casa 2000).
-        _, colunas, _ = self.colunas_do_comparativo()
-        self.assertEqual([c.to_y for c in colunas], [2000.0, 490.0, 60.0])
+                esperada = self.distribuicao_esperada(modo, ano, mes)
+                rosca = self.controles(fch.PieChart)[0]
+                self.assertEqual([(s.value, s.color) for s in rosca.sections],
+                                 [(i["total"], i["cor_exibicao"]) for i in esperada])
+                lista = self.lista_completa()
+                self.assertEqual([l[0] for l in lista], [i["nome"] for i in esperada])        # mesma ordem
+                self.assertEqual([l[4] for l in lista], [i["cor_exibicao"] for i in esperada])  # barras
+                self.assertEqual([l[5] for l in lista], [i["cor_exibicao"] for i in esperada])  # ícones
+                self.assertEqual(lista[-1][0], "Sem categoria")
+                self.assertEqual(lista[-1][4], cores.sem_categoria)
+        # Totais esperados do ano (Casa 2000, Lazer 490, Sem 60), sem nada recalculado.
+        self.assertEqual([l[1] for l in self.lista_completa()], ["R$ 2.000,00", "R$ 490,00", "R$ 60,00"])
+        self.assertIn("Distribuição e comparação do total do ano", self.textos())
 
-    def test_comparativo_totais_do_mes(self):
+    def test_gr01_valores_percentuais_sobre_o_total_e_barras_na_escala_comum(self):
         self.entrar_e_abrir_grafico()
-        _, colunas, rotulos = self.colunas_do_comparativo()
-        self.assertEqual(list(zip(rotulos, [c.to_y for c in colunas])),
-                         [("Casa", 1000.0), ("Lazer", 490.0), ("Sem categoria", 60.0)])
+        lista = self.lista_completa()
+        self.assertEqual([(n, v, p) for n, v, p, *_ in lista],
+                         [("Casa", "R$ 1.000,00", "64,5%"), ("Lazer", "R$ 490,00", "31,6%"),
+                          ("Sem categoria", "R$ 60,00", "3,9%")])
+        # Barra: fração do MAIOR valor (Casa = cheia); percentual: fração do TOTAL (1.550).
+        self.assertEqual([l[3] for l in lista], [1.0, 0.49, 0.06])
+        self.assertEqual(lista[0][2], "64,5%")                       # não 100%: o percentual é sobre o total
+        self.assertIn("Distribuição e comparação do total do mês", self.textos())
 
-    def test_um_grafico_por_categoria_com_a_mesma_escala(self):  # F7-A2
+    def test_gr01_icones_cores_e_sem_categoria(self):
         self.entrar_e_abrir_grafico()
-        graficos, colunas, _ = self.colunas_do_comparativo()
-        self.assertEqual(len(graficos), 3)
-        for g in graficos:
-            self.assertEqual((len(g.groups), len(g.groups[0].rods), len(g.bottom_axis.labels)), (1, 1, 1))
-            self.assertEqual(g.group_alignment, ft.MainAxisAlignment.CENTER)
-            self.assertFalse(g.interactive)
-        self.assertEqual(len({g.max_y for g in graficos}), 1)                  # escala compartilhada
-        self.assertEqual(len({g.height for g in graficos}), 1)                 # mesma base e mesma altura
-        self.assertTrue(all(g.horizontal_grid_lines.interval == g.max_y for g in graficos))
+        casa, lazer, sem = self.linhas_da_lista()
+        self.assertEqual(self.partes(casa)[4].content.value, "🏡")
+        self.assertEqual(self.partes(lazer)[4].content.value, "🎭")
+        nome, _, _, barra, marcador = self.partes(sem)
+        self.assertIsNone(marcador.content)                          # sem emoji inventado
+        self.assertEqual((marcador.bgcolor, barra.color), (cores.sem_categoria, cores.sem_categoria))
+        self.assertEqual(nome.color, cores.texto_sem_categoria)
+        self.assertEqual([l.data for l in (casa, lazer, sem)],
+                         [("linha_categoria", self.casa), ("linha_categoria", self.lazer), ("linha_categoria", None)])
 
-    def test_comparativo_colunas_com_contorno_e_sem_interacao(self):
+    def test_valores_pequenos_e_extremos_sem_alteracao(self):
+        db.criar_conta_unica(self.uid, "Grande", 1234567890123.45, "2026-11-05", categoria_id=self.casa)
+        db.criar_conta_unica(self.uid, "Pequena", 0.01, "2026-11-06", categoria_id=self.lazer)
+        antes = self.consultar("SELECT COUNT(*) FROM contas")
         self.entrar_e_abrir_grafico()
-        graficos, colunas, _ = self.colunas_do_comparativo()
-        for coluna in colunas:
-            self.assertEqual((coluna.border_side.width, coluna.border_side.color), (1, cores.texto_principal))
-            self.assertNotEqual(coluna.color, cores.texto_principal)   # preenchimento é a cor da categoria
+        for _ in range(2):
+            self.clicar(self.seta(ft.Icons.CHEVRON_RIGHT))                # novembro de 2026
+        lista = self.lista_completa()
+        self.assertEqual([(n, v, p) for n, v, p, *_ in lista],
+                         [("Casa", "R$ 1.234.567.890.123,45", "100%"), ("Lazer", "R$ 0,01", "< 0,1%")])
+        self.assertEqual(lista[0][3], 1.0)
+        self.assertGreater(lista[1][3], 0)                                # barra mínima, mas proporcional
+        self.assertAlmostEqual(lista[1][3], 0.01 / 1234567890123.45)
+        rosca = self.controles(fch.PieChart)[0]
+        self.assertEqual([s.value for s in rosca.sections], [1234567890123.45, 0.01])
+        self.assertEqual(self.consultar("SELECT COUNT(*) FROM contas"), antes)
+
+    def test_funcoes_puras_do_painel(self):
+        self.assertEqual(main.fracao_da_barra(490, 1000), 0.49)
+        self.assertEqual((main.fracao_da_barra(0, 1000), main.fracao_da_barra(5, 0), main.fracao_da_barra(-1, 5)),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(main.fracao_da_barra(1000, 1000), 1.0)
+        self.assertEqual(main.percentual_da_categoria(1, 3), "33,3%")
+        self.assertEqual(main.percentual_da_categoria(1, 2000), "0,1%")       # 0,05% arredonda para 0,1%
+        self.assertEqual(main.percentual_da_categoria(0.99, 2000), "< 0,1%")  # 0,0495%: nunca "0%"
+        self.assertEqual(main.percentual_da_categoria(0.01, 1e12), "< 0,1%")
+        self.assertEqual((main.percentual_da_categoria(0, 10), main.percentual_da_categoria(5, 0)), ("—", "—"))
+        self.assertEqual(main.percentual_da_categoria(10, 10), "100%")
+        # GR04: altura natural enquanto cabe; senão, a área fixa (largo: 7 linhas; estreito: 4).
+        self.assertIsNone(main.altura_da_lista_de_categorias(7))
+        self.assertEqual(main.altura_da_lista_de_categorias(8), main.ALTURA_LISTA_CATEGORIAS)
+        self.assertEqual(main.altura_da_lista_de_categorias(33), main.ALTURA_LISTA_CATEGORIAS)
+        self.assertIsNone(main.altura_da_lista_de_categorias(4, estreito=True))
+        self.assertEqual(main.altura_da_lista_de_categorias(5, estreito=True), main.ALTURA_LISTA_CATEGORIAS)
+        self.assertIsNone(main.altura_da_lista_de_categorias(0))
+
+    # ---- GR04: rolagem independente da lista
+    def criar_muitas_categorias(self, quantidade=12):
+        for n in range(quantidade):
+            categoria = db.criar_categoria(self.uid, f"Categoria fictícia {n:02d}")
+            db.criar_conta_unica(self.uid, f"Conta {n}", 100.0 + n, "2026-09-10", categoria_id=categoria)
+
+    def area_da_lista(self):
+        return next(c for c in self.controles(ft.Container) if c.data == "area_da_lista_de_categorias")
+
+    def test_gr04_muitas_categorias_numa_area_com_rolagem_propria(self):
+        self.criar_muitas_categorias(28)                                  # Casa + Lazer + 28 = 30, + Sem categoria
+        self.entrar_e_abrir_grafico()
+        area = self.area_da_lista()
+        self.assertEqual(area.height, main.ALTURA_LISTA_CATEGORIAS)       # o cartão não cresce
+        lista = area.content
+        self.assertEqual(lista.data, "lista_de_categorias")
+        self.assertIsInstance(lista.scroll, ft.Scrollbar)
+        self.assertTrue(lista.scroll.thumb_visibility and lista.scroll.interactive)   # visível e arrastável
+        nomes = [l[0] for l in self.lista_completa()]
+        self.assertEqual(len(nomes), 31)                                  # todas acessíveis, sem limite
+        self.assertEqual((nomes[0], nomes[-1]), ("Casa", "Sem categoria"))
+        self.assertIn("31 categorias", self.textos())
+        # Só a lista rola: a rosca fica fora dela, com o tamanho de sempre; nenhuma outra rolagem no cartão.
+        rosca = self.controles(fch.PieChart)[0]
+        self.assertNotIn(rosca, list(percorrer_tudo(lista)))
+        self.assertEqual(rosca.width, main.layout_do_grafico(self.pagina.width)["tamanho_rosca"])
+        rolaveis = [c for c in percorrer(self.cartao_de_gastos()) if getattr(c, "scroll", None) is not None]
+        self.assertEqual(rolaveis, [lista])
+        # A barra de rolagem não cobre o percentual (folga à direita de cada linha).
+        self.assertTrue(all(l.padding.right == main.GRAFICO_FOLGA_DA_BARRA_DE_ROLAGEM for l in self.linhas_da_lista()))
+        # A rolagem geral da tela continua.
+        self.assertTrue(any(isinstance(c, ft.Column) and c.scroll == ft.ScrollMode.AUTO and c.expand
+                            for c in self.controles(ft.Column)))
+
+    def test_gr04_poucas_categorias_com_a_altura_natural(self):
+        self.entrar_e_abrir_grafico()
+        self.assertIsNone(self.area_da_lista().height)
+        self.assertEqual(len(self.linhas_da_lista()), 3)
+
+    def test_gr04_limite_de_categorias_com_valores_muito_diferentes(self):
+        # 30 personalizáveis (contando as do teste), as 2 padrão e Sem categoria; valores de 0,01 a milhões.
+        db.garantir_categorias_padrao()                                   # "Cartão de crédito" e "Compras à vista"
+        personalizaveis = [c for c in db.listar_categorias(self.uid) if not c.get("chave")]
+        self.criar_muitas_categorias(30 - len(personalizaveis))
+        self.assertEqual(len([c for c in db.listar_categorias(self.uid) if not c.get("chave")]), 30)
+        for modalidade, valor in (("credito", 2_500_000.0), ("avista", 0.01)):
+            categoria = db.categoria_padrao_da_modalidade(self.uid, modalidade)["id"]
+            db.criar_conta_unica(self.uid, f"Conta {modalidade}", valor, "2026-09-11", categoria_id=categoria)
+        self.entrar_e_abrir_grafico()
+        self.assertEqual(len(self.linhas_da_lista()), 33)
+        lista = self.lista_completa()
+        esperada = self.distribuicao_esperada("mensal", 2026, 9)
+        self.assertEqual([l[0] for l in lista], [i["nome"] for i in esperada])
+        self.assertEqual(lista[0][3], 1.0)
+        self.assertTrue(all(0 < l[3] <= 1 for l in lista))
+        self.assertEqual(sum(i["total"] for i in esperada), db.resumo_do_periodo(
+            self.uid, *main.intervalo_do_periodo("mensal", 2026, 9))[0])  # nenhuma duplicidade
+        cores_ = [l[4] for l in lista if l[0] != "Sem categoria"]
+        self.assertEqual(len(cores_), len(set(cores_)))                  # cores distintas por categoria
+
+    # ---- GR03: dica das fatias
+    def test_gr03_dica_mostra_cor_nome_valor_e_percentual(self):
+        self.entrar_e_abrir_grafico()
+        caixa = self.caixa_da_dica()
+        self.assertFalse(caixa.visible)
+        camada = next(c for c in self.controles(ft.Stack) if c.data == "camada_da_dica")
+        self.assertIs(camada.controls[-1], caixa)                        # por cima da rosca e da lista
+        self.assertIsInstance(caixa, ft.TransparentPointer)              # não intercepta o ponteiro
+        camada.on_size_change(mock.Mock(width=900.0, height=344.0))      # medição real da camada
+        self.pagina.update.reset_mock()
+        self.evento_da_rosca(fch.ChartEventType.POINTER_HOVER, 1, 100.0, 50.0)
+        caixa = self.caixa_da_dica()
+        self.assertTrue(caixa.visible)
+        self.assertEqual(caixa.data, ("dica_da_fatia", self.lazer))
+        textos = [t.value for t in percorrer(caixa) if isinstance(t, ft.Text)]
+        self.assertEqual(textos, ["Lazer", "R$ 490,00 · 31,6%"])
+        bolinha = next(c for c in percorrer(caixa) if isinstance(c, ft.Container) and c.width == 12)
+        esperada = self.distribuicao_esperada("mensal", 2026, 9)
+        self.assertEqual(bolinha.bgcolor, esperada[1]["cor_exibicao"])
+        # Rosca à esquerda, centrada na vertical da camada (344): (100, 50) -> (100, 102) na camada; a dica
+        # fica à direita e abaixo do cursor, a 14 px.
+        self.assertEqual((caixa.left, caixa.top), (114.0, 116.0))
+        self.pagina.update.assert_called()
+        # Outra fatia: atualiza; furo central / fora das fatias: esconde; sair da rosca: esconde.
+        self.evento_da_rosca(fch.ChartEventType.POINTER_HOVER, 0, 30.0, 120.0)
+        self.assertEqual([t.value for t in percorrer(self.caixa_da_dica()) if isinstance(t, ft.Text)],
+                         ["Casa", "R$ 1.000,00 · 64,5%"])
+        self.evento_da_rosca(fch.ChartEventType.POINTER_HOVER, -1)
+        self.assertFalse(self.caixa_da_dica().visible)
+        self.evento_da_rosca(fch.ChartEventType.POINTER_HOVER, 2)
+        self.assertTrue(self.caixa_da_dica().visible)
+        self.evento_da_rosca(fch.ChartEventType.POINTER_EXIT, 2)
+        self.assertFalse(self.caixa_da_dica().visible)
+        # Toque (dispositivo sensível ao toque): o toque na fatia mostra a dica.
+        self.evento_da_rosca(fch.ChartEventType.TAP_DOWN, 2, 120.0, 120.0)
+        self.assertEqual(self.caixa_da_dica().data, ("dica_da_fatia", None))
+        self.assertIn("Sem categoria", [t.value for t in percorrer(self.caixa_da_dica()) if isinstance(t, ft.Text)])
+        # Fora do intervalo de fatias (evento sem posição): esconde, sem erro.
+        self.evento_da_rosca(fch.ChartEventType.POINTER_HOVER, 7)
+        self.assertFalse(self.caixa_da_dica().visible)
+
+    def test_gr03_dica_sem_atualizacao_desnecessaria_e_no_estreito(self):
+        self.pagina.width = 380
+        self.entrar_e_abrir_grafico()
+        self.pagina.update.reset_mock()
+        self.evento_da_rosca(fch.ChartEventType.POINTER_HOVER, -1)        # já escondida: nada a redesenhar
+        self.pagina.update.assert_not_called()
+        camada = next(c for c in self.controles(ft.Stack) if c.data == "camada_da_dica")
+        tamanho = main.layout_do_grafico(380)["tamanho_rosca"]
+        camada.on_size_change(mock.Mock(width=260.0, height=900.0))
+        self.evento_da_rosca(fch.ChartEventType.POINTER_HOVER, 0, tamanho - 10.0, 20.0)
+        caixa = self.caixa_da_dica()
+        # Rosca centrada na largura da camada; sem espaço à direita do cursor, a dica fica à esquerda,
+        # dentro da camada, abaixo da altura do cursor.
+        self.assertGreaterEqual(caixa.left, 0)
+        self.assertLessEqual(caixa.left + main.GRAFICO_DICA_LARGURA, 260.0)
+        self.assertEqual(caixa.top, 20.0 + main.GRAFICO_DICA_DISTANCIA)
+
+    def test_posicao_da_dica_dentro_da_area_e_fora_do_cursor(self):
+        pos = main.posicao_da_dica
+        self.assertEqual(pos(10, 10, 200, 60, (0, 0, 600, 300)), (24, 24))          # à direita e abaixo
+        self.assertEqual(pos(500, 10, 200, 60, (0, 0, 600, 300)), (286, 24))        # à esquerda
+        self.assertEqual(pos(500, 280, 200, 60, (0, 0, 600, 300)), (286, 240))      # em cima do limite inferior
+        self.assertEqual(pos(130, 20, 200, 60, (0, 0, 260, 300)), (30, 34))         # abaixo, centrada
+        self.assertEqual(pos(130, 280, 200, 60, (0, 0, 260, 300)), (30, 206))       # acima
+        for area in ((0, 0, 600, 300), (0, 0, 260, 400), (0, 0, 240, 240)):
+            for x in range(0, int(area[2]) + 1, 20):
+                for y in range(0, int(area[3]) + 1, 20):
+                    esquerda, topo = pos(x, y, 200, 78, area)
+                    with self.subTest(area=area, x=x, y=y):
+                        self.assertGreaterEqual(esquerda, area[0])
+                        self.assertLessEqual(esquerda + 200, area[2])
+                        self.assertGreaterEqual(topo, area[1])
+                        self.assertLessEqual(topo + 78, area[3])
+                        dentro = esquerda <= x <= esquerda + 200 and topo <= y <= topo + 78
+                        self.assertFalse(dentro)                             # nunca sob o cursor
+        self.assertEqual(main.altura_estimada_da_dica("Casa"), 60)
+        self.assertEqual(main.altura_estimada_da_dica("Assinaturas e serviços online"), 78)
+
+    # ---- GR02: evolução abaixo, em largura total
+    def test_gr02_evolucao_logo_abaixo_em_largura_total(self):
+        self.entrar_e_abrir_grafico()
+        corpo = next(c for c in self.controles(ft.Column)
+                     if any(getattr(f, "data", None) == "resumo_do_grafico" for f in c.controls))
+        ordem = []
+        for bloco in corpo.controls:
+            internos = list(percorrer(bloco))
+            if any(getattr(c, "data", None) == "resumo_do_grafico" for c in internos):
+                ordem.append("resumo")
+            elif any(getattr(c, "data", None) == "gastos_por_categoria" for c in internos):
+                ordem.append("categorias")
+            elif any(isinstance(c, fch.BarChart) for c in internos):
+                ordem.append("evolucao")
+            elif any(getattr(c, "data", None) == "comparacao_com_anterior" for c in internos):
+                ordem.append("comparacao")
+        self.assertEqual(ordem, ["resumo", "categorias", "evolucao", "comparacao"])
+        self.assertFalse(any(isinstance(b, ft.Row) for b in corpo.controls))   # nada lado a lado
         evolucao = self.controles(fch.BarChart)[0]
-        self.assertNotIn(evolucao, graficos)
-        self.assertTrue(all(g.rods[0].border_side is None for g in evolucao.groups))   # evolução inalterada
-
-    # ------------------------------------------- rótulos acessíveis (5.48; Sino 6.9, F4)
-    def test_rotulos_sao_botoes_com_nome_acessivel_e_dica(self):
-        self.entrar_e_abrir_grafico()
-        botoes = self.botoes_do_comparativo()
-        esperado = [("Casa", "R$ 1.000,00"), ("Lazer", "R$ 490,00"), ("Sem categoria", "R$ 60,00")]
-        self.assertEqual(len(botoes), 3)
-        for botao, (nome, valor) in zip(botoes, esperado):
-            with self.subTest(nome=nome):
-                self.assertIsInstance(botao, ft.TextButton)                          # alternativa A
-                self.assertEqual(botao.content.value, nome)                          # nome completo
-                self.assertEqual(botao.content.semantics_label, f"{nome}, {valor}")  # nome acessível
-                self.assertEqual(botao.tooltip, f"{nome}: {valor}")                  # dica do mouse
-                self.assertEqual(botao.style.side[ft.ControlState.FOCUSED].color, cores.acao_primaria)  # foco visível
-        sem_categoria = botoes[-1]
-        self.assertEqual((sem_categoria.content.color, sem_categoria.style.color),
-                         (cores.texto_sem_categoria, cores.texto_sem_categoria))
-        self.assertEqual(botoes[0].content.color, cores.texto_principal)
-
-    def test_rotulos_sem_semantics_externo_e_com_espaco_acima(self):
-        # `percorrer` não desce nos eixos do gráfico: confere o eixo diretamente.
-        self.entrar_e_abrir_grafico()
-        for g in self.graficos_do_comparativo():
-            caixa = g.bottom_axis.labels[0].label
-            self.assertIsInstance(caixa, ft.Container)                  # só o espaço acima do botão (F7-A2)
-            self.assertEqual(caixa.padding, ft.Padding(0, main.COMPARATIVO_ESPACO_ACIMA_DO_ROTULO, 0, 0))
-            self.assertIsInstance(caixa.content, ft.TextButton)
-            self.assertIsInstance(caixa.content.content, ft.Text)        # sem Semantics por dentro
-        self.assertEqual(main.COMPARATIVO_ESPACO_ACIMA_DO_ROTULO, 5)
-        self.assertEqual([c for c in percorrer(self.cartao_do_comparativo()) if isinstance(c, ft.Semantics)], [])
-
-    def test_ordem_dos_rotulos_segue_as_colunas(self):  # ordem de foco pelo Tab
-        self.entrar_e_abrir_grafico()
-        self.assertEqual([b.data for b in self.botoes_do_comparativo()],
-                         [("rotulo_do_comparativo", self.casa), ("rotulo_do_comparativo", self.lazer),
-                          ("rotulo_do_comparativo", None)])
-
-    def test_ativar_rotulo_mostra_o_aviso_com_nome_e_valor(self):  # D2; clique, toque e Enter chamam on_click
-        self.entrar_e_abrir_grafico()
-        for botao, texto in zip(self.botoes_do_comparativo(),
-                                ("Casa: R$ 1.000,00", "Lazer: R$ 490,00", "Sem categoria: R$ 60,00")):
-            with self.subTest(texto=texto):
-                self.pagina.show_dialog.reset_mock()
-                self.clicar(botao)
-                aviso = self.pagina.show_dialog.call_args[0][0]
-                self.assertIsInstance(aviso, ft.SnackBar)
-                self.assertEqual(aviso.content.value, texto)
-                self.assertEqual((aviso.content.color, aviso.bgcolor), (cores.fundo_card, cores.texto_principal))
-
-    def test_rotulos_acompanham_o_periodo_anual(self):
-        self.entrar_e_abrir_grafico()
-        self.clicar(self.clicavel_com_texto("Anual"))
-        casa = self.botoes_do_comparativo()[0]
-        self.assertEqual((casa.content.semantics_label, casa.tooltip), ("Casa, R$ 2.000,00", "Casa: R$ 2.000,00"))
-        self.pagina.show_dialog.reset_mock()
-        self.clicar(casa)
-        self.assertEqual(self.pagina.show_dialog.call_args[0][0].content.value, "Casa: R$ 2.000,00")
-
-    # ------------------------------------------- valores acima das colunas (5.48; Sino 6.9, F5)
-    def test_valor_em_reais_acima_de_cada_coluna(self):
-        self.entrar_e_abrir_grafico()
-        _, colunas, rotulos = self.colunas_do_comparativo()
-        self.assertEqual([(r, c.tooltip.text) for r, c in zip(rotulos, colunas)],
-                         [("Casa", "R$ 1.000,00"), ("Lazer", "R$ 490,00"), ("Sem categoria", "R$ 60,00")])
-        for coluna in colunas:
-            self.assertTrue(coluna.selected)                                   # valor fixo, sem passar o mouse
-            self.assertEqual(coluna.tooltip.text, main.formatar_moeda(coluna.to_y))   # texto vem do mesmo total
-            estilo = coluna.tooltip.text_style
-            self.assertEqual((estilo.size, estilo.weight, estilo.color),
-                             (13, ft.FontWeight.BOLD, cores.texto_principal))
-        for valor in ("R$ 1.000,00", "R$ 490,00", "R$ 60,00"):                # os mesmos valores da legenda
-            self.assertIn(valor, self.textos())
-
-    def test_valores_do_ano(self):
-        self.entrar_e_abrir_grafico()
-        self.clicar(self.clicavel_com_texto("Anual"))
-        _, colunas, _ = self.colunas_do_comparativo()
-        self.assertEqual([c.tooltip.text for c in colunas], ["R$ 2.000,00", "R$ 490,00", "R$ 60,00"])
-
-    def test_g4_largura_posicionamento_e_reserva_vertical(self):
-        self.entrar_e_abrir_grafico()
-        graficos, colunas, _ = self.colunas_do_comparativo()
-        maior = max(c.to_y for c in colunas)
-        for g, botao in zip(graficos, self.botoes_do_comparativo()):
-            balao = g.tooltip
-            # F7-A2: max_width = largura do gráfico da categoria = rótulo + espaço entre grupos.
-            self.assertEqual((balao.max_width, balao.fit_inside_horizontally, balao.fit_inside_vertically),
-                             (round(botao.width + main.COMPARATIVO_ESPACO_ENTRE_GRUPOS, 1), True, True))
-            self.assertEqual(g.width, balao.max_width)
-            self.assertEqual((balao.bgcolor, balao.padding, balao.margin), (ft.Colors.TRANSPARENT, 0, 4))
-            # Reserva: acima da coluna mais alta sobram ao menos 28 px dos 200 px da área.
-            area = g.height - g.bottom_axis.label_size
-            self.assertEqual(area, 200)
-            self.assertGreaterEqual(round((g.max_y - maior) / g.max_y * area, 6), 28)
-            self.assertEqual(g.horizontal_grid_lines.interval, g.max_y)
+        self.assertIsNone(evolucao.width)                                     # largura total
+        self.assertEqual((evolucao.height, evolucao.groups[0].rods[0].width), (260, 56))   # janela larga
+        self.assertEqual(evolucao.group_alignment, ft.MainAxisAlignment.SPACE_AROUND)
+        for largura, esperado in ((800, (230, 46)), (380, (230, 26))):
+            self.pagina.width = largura
+            self.pagina.on_resize(Evento(self.pagina))
+            evolucao = self.controles(fch.BarChart)[0]
+            self.assertEqual((evolucao.height, evolucao.groups[0].rods[0].width), esperado, largura)
+        self.assertTrue(main.layout_do_grafico(1200)["evolucao_larga"])
+        self.assertFalse(main.layout_do_grafico(800)["evolucao_larga"])
 
     def test_evolucao_dos_gastos_inalterada(self):
         self.entrar_e_abrir_grafico()
@@ -594,270 +747,15 @@ class TestTelaGrafico(TesteComBancoTemporario):
         self.assertEqual(evolucao.max_y, 1550.0 * 1.3)
         self.assertTrue(all(g.rods[0].border_side is None for g in evolucao.groups))
 
-    def test_valores_pequenos_e_extremos_sem_alteracao(self):
-        db.criar_conta_unica(self.uid, "Grande", 1234567890123.45, "2026-11-05", categoria_id=self.casa)
-        db.criar_conta_unica(self.uid, "Pequena", 0.01, "2026-11-06", categoria_id=self.lazer)
-        antes = self.consultar("SELECT COUNT(*) FROM contas")
-        self.entrar_e_abrir_grafico()
-        for _ in range(2):
-            self.clicar(self.seta(ft.Icons.CHEVRON_RIGHT))                # novembro de 2026
-        _, colunas, rotulos = self.colunas_do_comparativo()
-        self.assertEqual(list(zip(rotulos, [c.tooltip.text for c in colunas])),
-                         [("Casa", "R$ 1.234.567.890.123,45"), ("Lazer", "R$ 0,01")])
-        self.assertEqual([c.to_y for c in colunas], [1234567890123.45, 0.01])
-        self.assertIn("R$ 1.234.567.890.123,45", self.textos())        # o mesmo texto da legenda
-        casa = self.botoes_do_comparativo()[0]
-        self.assertEqual(casa.content.semantics_label, "Casa, R$ 1.234.567.890.123,45")
-        self.assertEqual(self.consultar("SELECT COUNT(*) FROM contas"), antes)
-
-    # ------------------------------------------- medição invisível e largura (5.48; Sino 6.9, F6/F7-A2)
-    def faixa_de_medicao(self):
-        return next(c for c in percorrer_tudo(self.cartao_do_comparativo())
-                    if isinstance(c, ft.Container) and c.data == main.MARCA_MEDICAO_INVISIVEL)
-
-    def textos_de_medicao(self):
-        return [c for c in percorrer_tudo(self.faixa_de_medicao()) if isinstance(c, ft.Text)]
-
-    @staticmethod
-    def medida_ficticia(texto):
-        """Medição determinística: 7 px por caractere, linha de 16 px (valor: 17)."""
-        return mock.Mock(width=7.0 * len(texto.value), height=17.0 if texto.weight else 16.0)
-
-    def medir_tudo(self, medida=None):
-        for texto in self.textos_de_medicao():
-            texto.on_size_change((medida or self.medida_ficticia)(texto))
-
-    def test_faixa_invisivel_fora_da_acessibilidade_e_sem_foco(self):  # DF3 (estrutura)
-        self.entrar_e_abrir_grafico()
-        faixa = self.faixa_de_medicao()
-        self.assertEqual((faixa.opacity, faixa.height, faixa.clip_behavior), (0, 0, ft.ClipBehavior.HARD_EDGE))
-        self.assertIsInstance(faixa.content, ft.Semantics)
-        self.assertTrue(faixa.content.exclude_semantics)
-        tipos = {type(c) for c in percorrer_tudo(faixa)}
-        self.assertLessEqual(tipos, {ft.Container, ft.Semantics, ft.Column, ft.Row, ft.Text})   # nada focável
-        for texto in self.textos_de_medicao():
-            self.assertEqual((texto.no_wrap, texto.max_lines, texto.size_change_interval), (True, 1, 0))
-            self.assertIsNone(texto.semantics_label)
-            self.assertIsNotNone(texto.on_size_change)
-        medidos = {(("valor" if t.weight else "texto"), t.value) for t in self.textos_de_medicao()}
-        self.assertEqual(medidos, {("texto", "Casa"), ("texto", "Lazer"), ("texto", "Sem categoria"),
-                                   ("texto", "Sem"), ("texto", "categoria"),
-                                   ("valor", "R$ 1.000,00"), ("valor", "R$ 490,00"), ("valor", "R$ 60,00")})
-        # A faixa fica fora da coluna espaçada do cartão (sem 16 px a mais).
-        pai = next(c for c in percorrer_tudo(self.cartao_do_comparativo())
-                   if isinstance(c, ft.Column) and faixa in c.controls)
-        self.assertEqual(pai.spacing, 0)
-
-    def test_largura_estimada_antes_da_medicao_por_categoria(self):
-        self.entrar_e_abrir_grafico()
-        graficos = self.graficos_do_comparativo()
-        esperadas = [main.largura_estimada_do_rotulo(n, v) for n, v in
-                     (("Casa", "R$ 1.000,00"), ("Lazer", "R$ 490,00"), ("Sem categoria", "R$ 60,00"))]
-        self.assertEqual([b.width for b in self.botoes_do_comparativo()], esperadas)
-        for g in graficos:
-            self.assertEqual(g.bottom_axis.label_size, 48 + 5)              # 2 x 18 (< 40) -> 40 + 8, + 5 acima
-            self.assertEqual(g.height - g.bottom_axis.label_size, 200)
-
-    def test_largura_medida_atualiza_no_lugar_uma_vez(self):  # F7-A2: botões e gráficos preservados
-        self.entrar_e_abrir_grafico()
-        graficos_antes, botoes_antes = self.graficos_do_comparativo(), self.botoes_do_comparativo()
-        self.pagina.update.reset_mock()
-        self.medir_tudo()
-        self.assertEqual(self.pagina.update.call_count, 1)                   # só quando a última medição chega
-        graficos, botoes = self.graficos_do_comparativo(), self.botoes_do_comparativo()
-        self.assertTrue(all(a is b for a, b in zip(graficos_antes, graficos)))    # mesmos objetos: foco preservado
-        self.assertTrue(all(a is b for a, b in zip(botoes_antes, botoes)))
-        # T, L e valor fictícios (7 px/caractere): as três categorias ficam no mínimo de 100 + 8.
-        self.assertEqual([b.width for b in botoes], [108.0, 108.0, 108.0])
-        for g in graficos:
-            self.assertEqual(g.tooltip.max_width, 120.0)
-            self.assertEqual(g.bottom_axis.label_size, 48 + 5)               # 2 x 16 < 40 -> 40 + 8, + 5 acima
-            self.assertAlmostEqual(g.max_y, 1000.0 * 200 / (200 - 27))         # valor medido 17 + 10
-        self.medir_tudo()                                                     # mesmas medidas de novo
-        self.medir_tudo()
-        self.assertEqual(self.pagina.update.call_count, 1)
-
-    def test_larguras_individuais_e_largura_total(self):  # F7-A2
-        db.editar_categoria(self.uid, self.casa, nome="Alimentação e mercado do mês")
-        self.entrar_e_abrir_grafico()
-        self.medir_tudo()
-        graficos, botoes = self.graficos_do_comparativo(), self.botoes_do_comparativo()
-        longa = main.largura_do_rotulo(7.0 * 28, 7.0 * len("Alimentação"), 7.0 * len("R$ 1.000,00"))
-        self.assertEqual([b.width for b in botoes], [longa, 108.0, 108.0])  # cada uma com a sua largura
-        self.assertGreater(longa, 108.0)
-        self.assertEqual([g.width for g in graficos], [round(b.width + 12, 1) for b in botoes])
-        self.assertEqual(sum(g.width for g in graficos), round(longa + 12 + 120 + 120, 1))
-
-    def test_nomes_longos_e_altura_de_duas_linhas(self):
-        db.editar_categoria(self.uid, self.casa, nome="Alimentação e mercado do mês")
-        self.entrar_e_abrir_grafico()
-        self.medir_tudo(lambda t: mock.Mock(width=7.0 * len(t.value), height=22.0))
-        graficos, _, rotulos = self.colunas_do_comparativo()
-        nome = "Alimentação e mercado do mês"
-        self.assertEqual(rotulos[0], nome)                                    # inteiro, sem reticências
-        self.assertEqual(self.botoes_do_comparativo()[0].width,
-                         main.largura_do_rotulo(7.0 * len(nome), 7.0 * len("Alimentação"), 7.0 * len("R$ 1.000,00")))
-        for g in graficos:
-            self.assertEqual(g.bottom_axis.label_size, 2 * 22 + 8 + 5)        # duas linhas medidas + folga + 5
-            self.assertEqual(g.height - g.bottom_axis.label_size, 200)        # área das colunas mantida
-        texto = self.botoes_do_comparativo()[0].content
-        self.assertIsNone(texto.max_lines)                                    # sem corte por linhas
-        self.assertNotEqual(texto.overflow, ft.TextOverflow.ELLIPSIS)
-        self.assertEqual(texto.semantics_label, f"{nome}, R$ 1.000,00")       # nome acessível completo
-
-    def test_redesenhos_limitados_se_as_medidas_oscilarem(self):
-        self.entrar_e_abrir_grafico()
-        self.pagina.update.reset_mock()
-        for passo in range(6):
-            self.medir_tudo(lambda t, passo=passo: mock.Mock(width=200.0 + passo * 10, height=16.0))
-        self.assertEqual(self.pagina.update.call_count, 3)
-
-    def test_periodo_ja_medido_nao_volta_a_estimativa(self):
-        self.entrar_e_abrir_grafico()
-        self.medir_tudo()
-        medida = self.botoes_do_comparativo()[0].width
-        self.clicar(self.seta(ft.Icons.CHEVRON_LEFT))                        # agosto (só Casa)
-        self.clicar(self.seta(ft.Icons.CHEVRON_RIGHT))                       # setembro de novo
-        self.pagina.update.reset_mock()
-        self.assertEqual(self.botoes_do_comparativo()[0].width, medida)       # já medida ao montar
-        self.medir_tudo()
-        self.assertEqual(self.pagina.update.call_count, 0)
-
-    # ------------------------------------------- rolagem horizontal (5.48; Sino 6.9, F7-A2, híbrida)
-    def area_rolavel(self):
-        return next(c for c in percorrer_tudo(self.cartao_do_comparativo())
-                    if isinstance(c, ft.Row) and c.data == "rolagem_do_comparativo")
-
-    def focar(self, botao):
-        asyncio.run(botao.on_focus(Evento(self.pagina, botao)))
-
-    def criar_muitas_categorias(self, quantidade=12):
-        for n in range(quantidade):
-            categoria = db.criar_categoria(self.uid, f"Categoria fictícia {n:02d}")
-            db.criar_conta_unica(self.uid, f"Conta {n}", 100.0 + n, "2026-09-10", categoria_id=categoria)
-
-    def limites_do_botao(self, indice):
-        """[início, fim] do botão `indice` na área rolável: grupos acumulados + metade do espaço entre grupos."""
-        graficos, botoes = self.graficos_do_comparativo(), self.botoes_do_comparativo()
-        inicio = round(sum(g.width for g in graficos[:indice]) + main.COMPARATIVO_ESPACO_ENTRE_GRUPOS / 2, 1)
-        return inicio, round(inicio + botoes[indice].width, 1)
-
-    def test_area_rolavel_so_no_comparativo_com_espaco_para_a_barra(self):
-        self.entrar_e_abrir_grafico()
-        area = self.area_rolavel()
-        self.assertEqual(area.scroll, ft.ScrollMode.AUTO)
-        self.assertEqual(len(area.controls), 1)
-        caixa = area.controls[0]
-        self.assertEqual(caixa.padding, ft.Padding(0, 0, 0, main.COMPARATIVO_ESPACO_DA_BARRA_DE_ROLAGEM))
-        self.assertEqual(main.COMPARATIVO_ESPACO_DA_BARRA_DE_ROLAGEM, 10)
-        self.assertEqual(caixa.content.controls, self.graficos_do_comparativo())
-        self.assertEqual(caixa.content.spacing, 0)
-        self.assertNotIn(self.faixa_de_medicao(), list(percorrer_tudo(area)))   # faixa fora da rolagem
-        rolaveis = [c for c in self.controles(ft.Row) if c.scroll is not None]
-        self.assertEqual(rolaveis, [area])                                        # rosca e evolução sem rolagem
-        self.assertIsNone(self.controles(fch.BarChart)[0].width)                  # evolução inalterada
-
-    def test_muitas_categorias_sem_comprimir(self):
-        self.criar_muitas_categorias()
-        self.entrar_e_abrir_grafico()
-        graficos, colunas, rotulos = self.colunas_do_comparativo()
-        self.assertEqual(len(colunas), 15)
-        self.assertEqual(rotulos[-1], "Sem categoria")
-        botoes = self.botoes_do_comparativo()
-        self.assertEqual([g.width for g in graficos], [round(b.width + 12, 1) for b in botoes])  # nenhuma comprimida
-        self.assertGreater(sum(g.width for g in graficos), 380)
-        # Coluna, valor e rótulo continuam juntos, na ordem da rosca.
-        secoes, nomes = self.rosca_e_legenda_completa()
-        self.assertEqual([(main.formatar_moeda(c.to_y), c.color) for c in colunas], secoes)
-        self.assertEqual(rotulos, nomes)
-        self.assertEqual([c.tooltip.text for c in colunas], [main.formatar_moeda(c.to_y) for c in colunas])
-        for botao, coluna in zip(botoes, colunas):
-            self.assertEqual(botao.content.semantics_label,
-                             f"{botao.content.value}, {main.formatar_moeda(coluna.to_y)}")
-
-    def rosca_e_legenda_completa(self):
-        """6.13 (E4): a rosca mostra a legenda compacta (6 + "Outras"); o detalhamento completo, com
-        todas as categorias na ordem e com as cores da rosca, fica em "Ver todas as categorias"."""
-        self.clicar(next(c for c in self.controles(ft.TextButton) if c.data == "ver_todas_as_categorias"))
-        dialogo = self.pagina.show_dialog.call_args[0][0]
-        linhas = [c for c in percorrer_tudo(dialogo.content)
-                  if isinstance(getattr(c, "data", None), tuple) and c.data[0] == "linha_legenda"]
-        detalhe = [(l.content.controls[2].value, l.content.controls[0].bgcolor) for l in linhas]
-        return detalhe, [l.content.controls[1].value for l in linhas]
-
-    def test_rolagem_hibrida_so_quando_o_botao_nao_esta_inteiro(self):
-        self.criar_muitas_categorias()
-        self.entrar_e_abrir_grafico()
-        area, botoes = self.area_rolavel(), self.botoes_do_comparativo()
-        self.pagina.show_dialog.reset_mock()
-        with mock.patch.object(main, "COMPARATIVO_ESPERA_ROLAGEM_DO_FLUTTER", 0), \
-                mock.patch.object(area, "scroll_to", new=mock.AsyncMock()) as rolar:
-            self.focar(botoes[0])                                    # já no início: não rola
-            self.focar(botoes[5])                                    # largura visível ainda desconhecida: não rola
-            rolar.assert_not_called()
-            area.on_size_change(mock.Mock(width=300.0))               # área de ~300 px
-            inicio5, _ = self.limites_do_botao(5)
-            area.on_scroll(mock.Mock(pixels=inicio5, viewport_dimension=300.0))   # o Flutter já trouxe o 5 (Tab)
-            self.focar(botoes[5])                                    # inteiro: não rola (sem rolagem dupla)
-            rolar.assert_not_called()
-            _, fim9 = self.limites_do_botao(9)
-            self.focar(botoes[9])                                    # fora da vista (ex.: foco pelo AT-SPI)
-            rolar.assert_awaited_once_with(offset=fim9 - 300.0, duration=150)   # mínimo: até a borda do botão
-            rolar.reset_mock()
-            area.on_scroll(mock.Mock(pixels=fim9 - 300.0, viewport_dimension=300.0))
-            inicio2, _ = self.limites_do_botao(2)
-            self.focar(botoes[2])                                    # à esquerda: alinha o início do botão
-            rolar.assert_awaited_once_with(offset=inicio2, duration=150)
-        self.pagina.show_dialog.assert_not_called()                  # foco não abre o aviso (D2)
-
-    def test_rolagem_hibrida_ignora_foco_que_ja_mudou(self):
-        self.criar_muitas_categorias()
-        self.entrar_e_abrir_grafico()
-        area, botoes = self.area_rolavel(), self.botoes_do_comparativo()
-        area.on_size_change(mock.Mock(width=1000.0))
-        area.on_scroll(mock.Mock(pixels=0.0, viewport_dimension=1000.0))
-
-        async def dois_focos():
-            # O foco vai ao 9 e, antes do fim da espera, ao 2: só o último conta.
-            await asyncio.gather(botoes[9].on_focus(Evento(self.pagina, botoes[9])),
-                                 botoes[2].on_focus(Evento(self.pagina, botoes[2])))
-
-        with mock.patch.object(main, "COMPARATIVO_ESPERA_ROLAGEM_DO_FLUTTER", 0.05), \
-                mock.patch.object(area, "scroll_to", new=mock.AsyncMock()) as rolar:
-            asyncio.run(dois_focos())
-        _, fim2 = self.limites_do_botao(2)
-        _, fim9 = self.limites_do_botao(9)
-        self.assertLessEqual(fim2, 1000.0)                            # o 2 já está inteiro: ninguém rola
-        self.assertGreater(fim9, 1000.0)                              # (o 9 teria exigido rolagem)
-        rolar.assert_not_called()
-
-    def test_clique_mostra_o_aviso_sem_rolar(self):  # F7-A2 (D): clique não desloca o gráfico
-        self.criar_muitas_categorias()
-        self.entrar_e_abrir_grafico()
-        area, botoes = self.area_rolavel(), self.botoes_do_comparativo()
-        area.on_size_change(mock.Mock(width=300.0))
-        with mock.patch.object(area, "scroll_to", new=mock.AsyncMock()) as rolar:
-            self.pagina.show_dialog.reset_mock()
-            self.clicar(botoes[12])                                   # rótulo fora da vista
-            rolar.assert_not_called()
-        self.assertIsInstance(self.pagina.show_dialog.call_args[0][0], ft.SnackBar)
-
-    def test_ordem_de_foco_segue_as_colunas_com_rolagem(self):
-        self.criar_muitas_categorias()
-        self.entrar_e_abrir_grafico()
-        botoes = self.botoes_do_comparativo()
-        self.assertTrue(all(b.on_focus is not None for b in botoes))
-        self.assertEqual([b.data[1] for b in botoes][-1], None)                  # "Sem categoria" por último
-        self.assertEqual(botoes, [g.bottom_axis.labels[0].label.content for g in self.graficos_do_comparativo()])
-
-    def test_comparativo_some_sem_contas_e_nao_gera_ocorrencias(self):
+    def test_gastos_por_categoria_sem_contas_e_sem_gerar_ocorrencias(self):
         antes = self.consultar("SELECT COUNT(*) FROM contas")
         self.entrar_e_abrir_grafico()
         for _ in range(3):
             self.clicar(self.seta(ft.Icons.CHEVRON_RIGHT))             # outubro a dezembro, sem contas
-            self.assertIsNone(self.cartao_do_comparativo())
-            self.assertNotIn("Comparativo por categoria", self.textos())
+            self.assertEqual(self.linhas_da_lista(), [])
+            self.assertEqual(self.controles(fch.PieChart), [])
             self.assertEqual(len(self.controles(fch.BarChart)), 1)     # só a evolução
+            self.assertIn("Gastos por categoria", self.textos())
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM contas"), antes)
 
     # ---------------------------------------------------------------- anual
