@@ -342,3 +342,31 @@ protótipo. Base: `f1-avista-final` (`dae495d`). Checkpoint de partida: `recuper
 - 6.3: ver E3-3 acima (capturas `e33_*`).
 
 Testes: `tests/test_f1_avista_av_ajustes.py` (32). Capturas: `provas/av_20261127/CAPTURAS.md`.
+
+## 11. Encerramento das Supercontas — AV01 final (27/11/2026)
+
+**Aprovações registradas** (autora, 27/11/2026, depois da conferência manual): as funcionalidades das Supercontas
+em Crédito e À Vista são satisfatórias; AV02, AV03, AV04 e AV05 aprovados; decisões AV-1 a AV-6 e a E3-3 revista
+aprovadas, com a ressalva de que a organização dos campos da criação à vista passa a ser a do AV01 final abaixo
+(prevalece sobre a linha Nome | Mês | Ano e sobre a AV-3 na modalidade à vista). Todas as regras funcionais
+ficam como estavam. Checkpoint de partida: `recuperacao/checkpoint_pre_gr_20261127/` (bundle + banco da
+conferência com os registros feitos até 23:12, SHA `25e35714…`).
+
+| # | Ajuste | Implementação |
+|---|---|---|
+| AV01 final | Criação à vista em grade simétrica 2 × 2 | Nome da superconta \| Categoria, Mês inicial \| Ano inicial, as quatro células com a mesma coluna (`{"xs": 12, "md": 6}`), espaçamento de 12 px nos dois sentidos, a mesma altura (mesmo padrão de campo, sem altura própria) e o texto começando na mesma coluna: Mês e Ano ganharam ícone à esquerda (calendário), e a caixa do avatar da Categoria passou de 44 para 40 px (o texto ficava 4 px à direita). Descrição abaixo, na largura toda. Abaixo de 768 px, um campo por linha na mesma ordem (como os pares da Superconta em Crédito); vale também ao redimensionar. Faixa informativa, modalidades, cabeçalho e botões sem mudança. Categoria continua somente leitura, com ícone e cadeado. |
+
+### Decisões complementares (AV01 final)
+
+| # | Questão | Adotada | Motivo e impacto |
+|---|---|---|---|
+| AF-1 | Ícones de Mês e Ano | Calendário do mês e evento (20 px, cor secundária), como os ícones dos demais campos. | Sem eles o texto de Mês/Ano começava mais à esquerda que o de Nome/Categoria; com eles, as duas colunas ficam alinhadas. |
+| AF-2 | Janelas entre 420 e 768 px | Um campo por linha (antes: Mês \| Ano 7 : 5 embaixo do Nome). | Mantém a simetria (nenhuma linha com campos de larguras diferentes) e segue o ponto de quebra dos pares da Superconta em Crédito. A regra antiga dos 420 px deixou de ser necessária. |
+| AF-3 | Caixa do avatar da Categoria | 40 px (era 44) — também na edição, onde o campo é o mesmo. | Alinhamento do texto com os campos de ícone comum, medido na captura (x = 550 nas duas colunas). |
+
+Testes: `test_av01_grade_simetrica_dois_por_dois` e `test_av01_responsivo` (substituem os dois do AV01 anterior,
+cuja disposição a autora trocou). Capturas: `provas/refino_20261127/capturas/A*`.
+
+**Encerramento:** Supercontas encerradas no protótipo isolado (commit e tag `f1-avista-supercontas-final`,
+checkpoint `recuperacao/checkpoint_supercontas_final_20261127/`). Integração, migração e publicação continuam
+dependendo de autorização expressa.

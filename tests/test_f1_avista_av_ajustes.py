@@ -2,8 +2,8 @@
 test_f1_avista_av_ajustes.py — F1 À Vista, ajustes da conferência manual (27/11/2026), no app real sobre
 página simulada e na camada de dados (banco temporário; hoje = 15/09/2026):
 
-  * AV01: Nova superconta à vista com Nome, Mês e Ano na mesma linha (sem o rótulo "Competência inicial" por
-    cima), mesmo estilo e altura; Mês e Ano empilhados abaixo de 420 px, também ao redimensionar;
+  * AV01 (final): Nova superconta à vista em grade 2 x 2 -- Nome | Categoria, Mês inicial | Ano inicial --,
+    células iguais e um campo por linha abaixo de 768 px, também ao redimensionar;
   * AV02: "Cartão de crédito" e "Compras à vista" permanentes para todos os usuários (novos e existentes),
     reaproveitamento, ids/cores/vínculos preservados, sem exclusão com as supercontas, proteções, limite de 30
     personalizáveis + 2 padrão com cores distintas, rotina idempotente; ordem fixa na tela Categorias;
@@ -67,35 +67,57 @@ class TestCriacaoAV01AV03(BaseE5):
         grade = self.por_data(pagina, "grade_nova_conta")
         return next(c for c in grade.controls if any(x is controle for x in percorrer(c)))
 
-    def test_av01_nome_mes_e_ano_na_mesma_linha(self):
+    # AV01 final (27/11/2026): a grade 2 x 2 (Nome | Categoria / Mês inicial | Ano inicial) substitui, por
+    # decisão da autora, a linha Nome | Mês | Ano conferida antes; os testes abaixo verificam a nova grade.
+    def test_av01_grade_simetrica_dois_por_dois(self):
         pagina = self.abrir_nova_superconta()
-        nome, mes, ano = (self.campo(pagina, r) for r in ("Nome da superconta", "Mês inicial", "Ano inicial"))
-        self.assertNotIn("Competência inicial", self.textos(pagina))  # o rótulo que descia Mês e Ano saiu
-        colunas = [self.celula_de(pagina, c).col for c in (nome, mes, ano)]
-        self.assertEqual([c.get("md") for c in colunas], [6, 3, 3])  # 6 + 3 + 3 = uma linha a partir de 768 px
-        grade = self.por_data(pagina, "grade_nova_conta").controls
-        indices = [grade.index(self.celula_de(pagina, c)) for c in (nome, mes, ano)]
-        self.assertEqual(indices, list(range(indices[0], indices[0] + 3)))  # vizinhos, nessa ordem
-        self.assertEqual(self.por_data(pagina, "grade_nova_conta").vertical_alignment, ft.CrossAxisAlignment.START)
-        # Mesmo padrão de campo (borda, raio, texto, sem altura própria): a mesma altura na tela.
-        for campo in (mes, ano):
+        nome, categoria, mes, ano, descricao = (self.campo(pagina, r) for r in (
+            "Nome da superconta", "Categoria", "Mês inicial", "Ano inicial", "Descrição (opcional)"))
+        self.assertNotIn("Competência inicial", self.textos(pagina))
+        grade = self.por_data(pagina, "grade_nova_conta")
+        celulas = [self.celula_de(pagina, c) for c in (nome, categoria, mes, ano, descricao)]
+        indices = [grade.controls.index(c) for c in celulas]
+        self.assertEqual(indices, list(range(indices[0], indices[0] + 5)))  # nessa ordem, vizinhos
+        # As quatro células com a mesma coluna (metade a partir de 768 px, linha toda abaixo); Descrição na
+        # linha toda.
+        self.assertEqual([c.col for c in celulas[:4]], [{"xs": 12, "md": 6}] * 4)
+        self.assertEqual(celulas[4].col, 12)
+        self.assertEqual((grade.spacing, grade.run_spacing, grade.vertical_alignment),
+                         (12, 12, ft.CrossAxisAlignment.START))
+        # Mesmo padrão de campo (borda, raio, texto, sem altura própria): a mesma altura na tela; todos com
+        # ícone à esquerda (o texto começa na mesma coluna).
+        for campo in (categoria, mes, ano):
             self.assertEqual((campo.text_size, campo.border_radius, campo.border_width),
                              (nome.text_size, nome.border_radius, nome.border_width))
+        for campo in (nome, categoria, mes, ano):
             self.assertIsNone(getattr(campo, "height", None))
-        self.assertIsNone(getattr(nome, "height", None))
+        self.assertIsNotNone(nome.prefix_icon)
+        self.assertIsNotNone(categoria.prefix_icon)
+        self.assertIsNotNone(mes.leading_icon)
+        self.assertIsNotNone(ano.leading_icon)
+        self.assertTrue(mes.expand and ano.expand)  # ocupam a célula inteira
         self.assertEqual(mes.tooltip, "Competência inicial da superconta")
+        # Categoria preservada: somente leitura, com cadeado.
+        self.assertTrue(categoria.read_only)
+        self.assertTrue(tem_cadeado(categoria.suffix_icon))
+        # Demais elementos preservados: faixa antes, botões.
+        self.assertEqual(indices[0], 1)
+        self.assertIn("Superconta à vista", self.textos(pagina))
+        for dado in ("salvar_e_adicionar_compra", "salvar_superconta"):
+            self.assertIsNotNone(self.por_data(pagina, dado), dado)
+        self.assertTrue(any(isinstance(c, ft.Button) and c.content == "Cancelar" for c in self.todos(pagina)))
 
     def test_av01_responsivo(self):
-        pagina = self.abrir_nova_superconta(largura=600)
-        mes = self.celula_de(pagina, self.campo(pagina, "Mês inicial"))
-        ano = self.celula_de(pagina, self.campo(pagina, "Ano inicial"))
-        self.assertEqual((mes.col, ano.col), ({"xs": 7, "md": 3}, {"xs": 5, "md": 3}))  # 7 : 5 embaixo do Nome
-        pagina.width = 320  # janela estreita: um sobre o outro, "Novembro" inteiro
-        pagina.on_resize(Evento(pagina, None))
-        self.assertEqual((mes.col, ano.col), ({"xs": 12}, {"xs": 12}))
-        pagina.width = 1000
-        pagina.on_resize(Evento(pagina, None))
-        self.assertEqual((mes.col, ano.col), ({"xs": 7, "md": 3}, {"xs": 5, "md": 3}))
+        for largura in (1000, 600, 380, 320):
+            pagina = self.abrir_nova_superconta(largura=largura)
+            colunas = [self.celula_de(pagina, self.campo(pagina, r)).col for r in (
+                "Nome da superconta", "Categoria", "Mês inicial", "Ano inicial")]
+            self.assertEqual(colunas, [{"xs": 12, "md": 6}] * 4, largura)
+            pagina.width = 320 if largura != 320 else 1000  # ao redimensionar, a grade se mantém
+            pagina.on_resize(Evento(pagina, None))
+            colunas = [self.celula_de(pagina, self.campo(pagina, r)).col for r in (
+                "Nome da superconta", "Categoria", "Mês inicial", "Ano inicial")]
+            self.assertEqual(colunas, [{"xs": 12, "md": 6}] * 4, largura)
 
     def test_av03_categoria_visivel_fixa_e_alternada(self):
         pagina = self.abrir_nova_superconta()

@@ -9345,7 +9345,7 @@ def main(page: ft.Page):
         estilo = f1_estilo()
         # O avatar centrado numa caixa do tamanho do ícone dos outros campos (sem esticar), e o texto começa na
         # mesma coluna do texto dos demais campos.
-        estilo["prefix_icon"] = ft.Container(width=44, height=44, alignment=ft.Alignment.CENTER,
+        estilo["prefix_icon"] = ft.Container(width=40, height=40, alignment=ft.Alignment.CENTER,
                                              data=f"{data}_icone", content=avatar_categoria(categoria, 26))
         return ft.TextField(
             label="Categoria", value=categoria["nome"], read_only=True, can_request_focus=False,
@@ -13061,6 +13061,10 @@ def main(page: ft.Page):
         campo_mes_av.label, campo_ano_av.label = "Mês inicial", "Ano inicial"
         campo_mes_av.expand = campo_ano_av.expand = True
         campo_mes_av.tooltip = campo_ano_av.tooltip = "Competência inicial da superconta"
+        # AV01 final (27/11/2026): grade 2 x 2 (Nome | Categoria / Mês inicial | Ano inicial). Mês e Ano ganham
+        # o ícone à esquerda, como Nome e Categoria, para o texto dos quatro campos começar na mesma coluna.
+        campo_mes_av.leading_icon = ft.Icon(ft.Icons.CALENDAR_MONTH_OUTLINED, size=20, color=cores.texto_secundario)
+        campo_ano_av.leading_icon = ft.Icon(ft.Icons.EVENT_OUTLINED, size=20, color=cores.texto_secundario)
         celula_mes_av = ft.Container(data="competencia_inicial_avista", content=ft.Row(controls=[campo_mes_av]))
         celula_ano_av = ft.Container(data="ano_inicial_avista", content=ft.Row(controls=[campo_ano_av]))
         # AV03 (27/11/2026): a categoria automática de cada modalidade, visível antes de salvar.
@@ -13197,15 +13201,16 @@ def main(page: ft.Page):
                     color=cores.acao_primaria if ativo else cores.texto_secundario,
                     semantics_label="Selecionado" if ativo else "Não selecionado")
             if superconta and modalidade_sc["valor"] == "avista":
-                # AV01: Nome | Mês | Ano numa linha (6 : 3 : 3) a partir de 768 px; abaixo, Nome na linha toda
-                # e Mês | Ano (7 : 5) embaixo; na janela estreita (< 420 px), Mês e Ano um sobre o outro
-                # ("Novembro" inteiro a 320 px, como na E6).
-                estreita = (page.width if isinstance(page.width, (int, float)) else 1000) < 420
-                celula_mes_av.col = {"xs": 12} if estreita else {"xs": 7, "md": 3}
-                celula_ano_av.col = {"xs": 12} if estreita else {"xs": 5, "md": 3}
+                # AV01 final (27/11/2026, prevalece sobre a linha Nome | Mês | Ano): grade simétrica 2 x 2 a partir
+                # de 768 px -- Nome | Categoria, Mês inicial | Ano inicial --, as quatro células com a mesma
+                # coluna (metade da largura), o mesmo espaçamento (12 px) e a mesma altura; abaixo de 768 px,
+                # um campo por linha, na mesma ordem, como nos formulários da Superconta em Crédito.
+                celula_mes_av.col = celula_ano_av.col = meia_sc
                 grade.controls = [
-                    celula(faixa_avista), celula(campo_nome_sc, meia_sc), celula_mes_av, celula_ano_av,
-                    celula(categoria_fixa_av), celula(campo_descricao_sc),
+                    celula(faixa_avista),
+                    celula(campo_nome_sc, meia_sc), celula(categoria_fixa_av, meia_sc),
+                    celula_mes_av, celula_ano_av,
+                    celula(campo_descricao_sc),
                 ]
                 linha_botoes.controls = [botao_cancelar_sc, botao_salvar_e_adicionar, botao_salvar_sc]
                 return
