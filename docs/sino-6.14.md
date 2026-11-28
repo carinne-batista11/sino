@@ -2,19 +2,19 @@
 
 Anexo da [ERS v7.0](ERS_Controle_de_Contas_v7.0.md), seção 5.57. Registra as Supercontas (F1), as categorias padrão, o refinamento da tela Gráfico, as migrações v11 → v12 → v13, os ensaios de migração e recuperação, a conferência visual com dados reais e o procedimento da migração assistida.
 
-**Situação (28/11/2026):** **versão candidata**, integrada na branch `integracao/sino-6.14`.
+**Situação (28/11/2026):** **implantada localmente e publicada no GitHub em 28/11/2026**, com a etiqueta anotada `sino-6.14`.
 - **Concluídas:**
-  - a cópia de proteção do banco pessoal (I0);
-  - a integração isolada (I1);
-  - o ensaio de migração (I2);
-  - a conferência visual com uma cópia migrada do banco pessoal (D10);
-  - esta documentação (I3).
-- **Ainda não feitas:**
-  - a validação final (I4);
-  - a migração real do banco pessoal e a implantação local (I5);
-  - a publicação e a etiqueta `sino-6.14` (I6);
-  - o encerramento (I7).
-- A Sino 6.14 **não está implantada nem publicada**. A `main` continua na Sino 6.13.1 (`12ed8c8`), e o banco pessoal continua na **v11**.
+  - I0: cópia de proteção do banco pessoal;
+  - I1: integração isolada;
+  - I2: ensaio de migração;
+  - D10: conferência visual com uma cópia migrada do banco pessoal;
+  - I3: documentação;
+  - I4: validação final, com **2.825 testes aprovados** no commit `043415d` (seção 8);
+  - I5: migração oficial do banco pessoal, implantação local e aprovação visual da autora (seção 7.1);
+  - I6: publicação.
+- **Pendente:** o encerramento formal da implantação (I7), que depende de autorização da autora.
+- O banco pessoal está na **v13**.
+- *Registro anterior, preservado:* a primeira versão deste anexo (commit `043415d`, I3) dizia "versão candidata… ainda não feitas: I4, I5, I6, I7", e que a `main` estava em `12ed8c8` e o banco pessoal na v11. Era a situação daquele momento.
 
 ## 1. Origem e histórico
 
@@ -221,7 +221,7 @@ O **E7** (backups históricos) foi dispensado (D6).
 
 ## 7. Migração assistida e recuperação (procedimento para a I5)
 
-A migração real **ainda não foi feita**. Ela depende de autorização própria (I5).
+~~A migração real **ainda não foi feita**. Ela depende de autorização própria (I5).~~ *Atualização (28/11/2026):* executada na I5, conforme este procedimento (seção 7.1).
 
 1. **Antes:**
    - fechar o app;
@@ -242,12 +242,37 @@ A migração real **ainda não foi feita**. Ela depende de autorização própri
 
 Nenhum banco real, cópia com dados pessoais ou credencial entra no Git ou em material publicado.
 
+### 7.1 Execução (I5, 28/11/2026)
+
+- **Antes:**
+  - app fechado, nenhum processo usando o banco, sem arquivos auxiliares;
+  - banco pessoal com o SHA idêntico ao da I0, na v11;
+  - cópia de proteção conferida;
+  - `main` em `12ed8c8`, integração em `043415d`, checkpoint da I4 conferido, sem operação Git pendente;
+  - despejo atual igual à referência v11 da I2.
+- **Migração:** o código usado foi a versão candidata validada (`043415d`), em modo somente leitura e num sandbox sem rede; só a pasta `database/` era gravável.
+  - `preparar_banco()`: `migrado`, com a v12 e a v13 executadas, cada uma com o seu backup automático (pré-v12 na v11 e pré-v13 na v12, os dois íntegros).
+  - `garantir_categorias_padrao()`: 1 categoria marcada ("Cartão de crédito") e 1 criada ("Compras à vista").
+  - O banco resultante ficou **idêntico, byte a byte, ao validado na I2** e à cópia da conferência D10.
+- **Validação**, sobre cópias, com os critérios e a data de referência da I2:
+  - `validar_schema_atual` ok, `integrity_check` ok, nenhuma violação de chave estrangeira, v13;
+  - categorias padrão: as duas para cada usuário, sem chave repetida; tabelas das Supercontas vazias;
+  - despejo v11 × migrado: **0 divergências**;
+  - backup pré-v12 × v11: 0 divergências;
+  - comparação funcional 6.13.1 × 6.14: **0 divergências**; as cores de exibição não mudaram.
+- **Atualização local:** `main` avançada por fast-forward até `043415d`, com a etiqueta anotada local. Nenhum banco versionado.
+- **Conferência final:** o app oficial foi aberto com o banco pessoal migrado e **aprovado pela autora em 28/11/2026**.
+  - Durante a conferência, uma conta foi marcada como paga e depois desmarcada. Pela regra de 5.54, isso deixou um registro de pagamento estornado, sem efeito financeiro líquido: a conta voltou a pendente, os pagamentos ativos não mudaram e as demais tabelas ficaram idênticas.
+  - Por decisão da autora, o banco não foi restaurado. A diferença de SHA em relação ao banco validado vem só dessa operação.
+- **Preservados:** cópia de proteção da I0, todos os backups automáticos, referência da D10 e checkpoints.
+
 ## 8. Testes
 
 - **Protótipo encerrado (`357881f`):** suíte completa com **2.825** testes aprovados, depois da remoção dos 20 testes do código sem uso. Os testes novos da F1 ficam em `tests/test_f1_*.py` e `tests/test_m01_m03.py`.
 - **Em relação à 6.13.1:** 2.052 testes. A evolução etapa por etapa está nos documentos históricos.
 - **Integração:** o código é o mesmo do protótipo encerrado, com uma linha de comentário a mais (`8a7012d`) e esta documentação.
 - **I4:** uma suíte completa no commit final da integração, sem rede, com bancos temporários e sem acesso ao banco pessoal (resultado esperado: 2.825). O resultado é registrado na validação e na implantação.
+  - *Atualização (28/11/2026), resultado:* **2.825 testes aprovados**, sem failures nem errors, em cerca de 1.914 s, no commit **`043415d`**. Foi uma única execução, num clone desse commit, num sandbox sem rede e só com bancos temporários. O commit da publicação difere de `043415d` **só na documentação** (`README.md`, `docs/`), por isso a suíte não foi repetida.
 
 ## 9. Comprovantes passam à v14
 
@@ -273,7 +298,7 @@ Nenhum banco real, cópia com dados pessoais ou credencial entra no Git ou em ma
 - **Da À Vista e do Gráfico** ([f1-avista.md](f1-avista.md)):
   - limitações técnicas da dica das fatias (posição estimada com nomes de três linhas);
   - componentes que já estavam sem uso antes do refinamento do Gráfico (`layout_gastos_por_categoria`, `texto_total_pago`, `TITULO_SUPERCONTA_EM_DESENVOLVIMENTO`, `TEXTO_SUPERCONTA_EM_DESENVOLVIMENTO`), mantidos de propósito.
-- **Documentação:** a página [paleta_sino.html](paleta_sino.html) mostra as 30 cores originais. As duas novas (seção 2.5) não estão nela.
+- ~~**Documentação:** a página [paleta_sino.html](paleta_sino.html) mostra as 30 cores originais. As duas novas (seção 2.5) não estão nela.~~ *Resolvida (28/11/2026):* a página mostra as 32 cores, com os valores e a ordem de `PALETA_CORES_CATEGORIAS`, as 16 categorias predefinidas, as 2 categorias padrão e as 2 cores novas. A página anterior está preservada em [paleta_sino_v6.0.html](paleta_sino_v6.0.html).
 - **Da 6.13 e da 6.12** (ERS 13.4): continuam abertas.
   - A 6.13 (e) ("Superconta… próxima versão") fica **obsoleta**: a Superconta está implementada, e o texto antigo não é mais exibido.
   - A 6.12 (k) ("Cartão de crédito" sem lixeira) passa a ser a proteção da categoria padrão (D03).

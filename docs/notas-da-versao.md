@@ -5,9 +5,16 @@ Política de Privacidade. Regras completas na
 [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) e, para as entregas a partir da
 Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 
-## Sino 6.14 — Supercontas, categorias padrão e Gráfico (versão candidata, 28/11/2026)
+## Sino 6.14 — Supercontas, categorias padrão e Gráfico (28/11/2026)
 
-**Versão candidata, ainda não implantada nem publicada** (sem etiqueta). Foi integrada na branch `integracao/sino-6.14` e aprovada pela autora na conferência visual com uma cópia migrada do banco pessoal. A migração real do banco pessoal, a implantação e a publicação dependem de autorização própria. Detalhes no anexo [sino-6.14.md](sino-6.14.md) e na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md), seção 5.57.
+**Publicada no GitHub em 28/11/2026** (etiqueta `sino-6.14`).
+- **Validação final:** a versão validada (`043415d`) passou na suíte completa, com **2.825 testes aprovados**. O commit publicado acrescenta só documentação.
+- **Implantação local:** o banco pessoal foi migrado da v11 para a v13 pela migração assistida, com 0 divergências na validação dos dados, e a autora aprovou a conferência visual.
+- **Encerramento formal:** depende de autorização.
+
+Detalhes no anexo [sino-6.14.md](sino-6.14.md) e na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md), seção 5.57.
+
+*Registro anterior, preservado:* "**Versão candidata, ainda não implantada nem publicada** (sem etiqueta). Foi integrada na branch `integracao/sino-6.14` e aprovada pela autora na conferência visual com uma cópia migrada do banco pessoal. A migração real do banco pessoal, a implantação e a publicação dependem de autorização própria."
 
 **Funcionalidades e telas**
 
@@ -31,7 +38,7 @@ Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
   - fora do limite de 30 e dos seletores das contas comuns;
   - uma conta que já está numa delas continua com ela ao ser editada;
   - na tela Categorias, aparecem primeiro, com um cadeado.
-- **Paleta:** 32 cores (entram fúcsia e marrom). As cores já gravadas não mudam.
+- **Paleta:** 32 cores (entram fúcsia e marrom). As cores já gravadas não mudam. A página [paleta_sino.html](paleta_sino.html) mostra as 32 cores; a versão anterior fica em [paleta_sino_v6.0.html](paleta_sino_v6.0.html).
 - **Início e Detalhes:** o calendário da criação abre no mês exibido em Início; as compras usam o ícone da categoria; "Valor pendente" fica numa linha só.
 - **Gráfico:**
   - painel único "Gastos por categoria", com a rosca e a lista de todas as categorias (valor, percentual e barra);
@@ -58,7 +65,8 @@ Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
   - Um ensaio interrompido por queda de energia foi refeito em pasta nova.
 - **"Cartão de crédito":** nenhuma conta antiga nessa categoria no banco pessoal. Num ensaio com contas fictícias, a categoria foi preservada em todas as edições.
 - **Conferência visual com dados reais:** aprovada pela autora numa cópia migrada (28/11/2026).
-- **Testes automáticos:** 2.825 aprovados no protótipo encerrado. A validação final da integração é registrada à parte.
+- **Testes automáticos:** 2.825 aprovados no protótipo encerrado. A validação final da integração é registrada à parte. *Atualização (28/11/2026):* validação final concluída, com 2.825 testes aprovados no commit `043415d`.
+- **Migração do banco pessoal (28/11/2026):** v11 → v13, com o resultado idêntico ao ensaio e 0 divergências na validação dos dados. Conferência final da autora aprovada.
 
 **O que não muda:** as regras das contas comuns, os cálculos e totais, a autenticação, o serviço de e-mails, os Termos de Uso e a Política de Privacidade.
 

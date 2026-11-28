@@ -326,11 +326,11 @@ Em resumo:
 * *Atualização (12/11/2026, Sino 6.13.1, versão de correção):* testes das 52 ocorrências da suíte atualizados para a estrutura da 6.13, percurso automatizado de legibilidade restaurado e cor explícita (RNF09) nos quatro cartões de tipo da Nova conta (A) e no campo "Valor por parcela (estimado)" (B1), sem mudança visual, de regras ou de banco (v11). Detalhes no anexo [sino-6.13.1.md](sino-6.13.1.md).
 * *Atualização (28/11/2026, Sino 6.14, versão candidata):* a Superconta deixa de ser só visual na Nova conta. Os cartões Conta comum | Superconta continuam, e "Superconta" abre a Nova superconta (5.57).
 
-## 5.57 Supercontas, categorias padrão e Gráfico [v7 novo, Sino 6.14 (versão candidata); F1; completa 5.11, 5.28, 5.48, 5.54, 5.55, 5.56 e RF22]
+## 5.57 Supercontas, categorias padrão e Gráfico [v7 novo, Sino 6.14; F1; completa 5.11, 5.28, 5.48, 5.54, 5.55, 5.56 e RF22]
 
 Fora das melhorias M1–M14 e das entregas E1–E18, como as 6.10 a 6.13. Corresponde à entrega **F1** (15.1). Foi desenvolvida em protótipos isolados, sem remoto e só com dados fictícios, entre 26/10 e 28/11/2026. A aprovação definitiva da autora veio em 28/11/2026, e a integração está na branch `integracao/sino-6.14`. O detalhamento está no anexo versionado [sino-6.14.md](sino-6.14.md), referência desta seção, que não o repete. O histórico do desenvolvimento está em [f1-supercontas-etapa-isolada.md](f1-supercontas-etapa-isolada.md) e [f1-avista.md](f1-avista.md).
 
-**Situação:** versão candidata. Ensaios de migração e conferência visual com uma cópia migrada do banco pessoal aprovados em 28/11/2026. **Não implantada nem publicada**, e o banco pessoal continua na v11 (15.2).
+**Situação:** ~~versão candidata. Ensaios de migração e conferência visual com uma cópia migrada do banco pessoal aprovados em 28/11/2026. **Não implantada nem publicada**, e o banco pessoal continua na v11 (15.2).~~ *Atualização (28/11/2026):* **implantada localmente e publicada no GitHub em 28/11/2026** (etiqueta `sino-6.14`). Validação final com 2.825 testes aprovados no commit `043415d`; banco pessoal migrado para a v13 (9.4); conferência final da autora aprovada. O encerramento formal (I7) depende de autorização (15.2).
 
 Em resumo:
 
@@ -424,7 +424,7 @@ Em resumo:
 * **Gráfico:** cartão "Comparativo por categoria" (5.48); total pago com os parciais (5.54).
 * **Login, Cadastro, Ajustes:** 5.41, 5.42, 5.46; tela de novo aceite (5.53).
 * **Sino 6.13 (5.56, publicada em 12/11/2026):** Nova conta com os tipos no formulário e a Superconta só visual; resumo curto da Recorrência e "Alterar término da recorrência" em Editar; Início, Ver status, Contas em atraso, Categorias e Gráfico modernizados; logotipo no login, na recuperação de senha, na confirmação do código e em Início. Detalhes no anexo [sino-6.13.md](sino-6.13.md).
-* **Sino 6.14 (5.57, versão candidata, não publicada):**
+* **Sino 6.14 (5.57, ~~versão candidata, não publicada~~ publicada em 28/11/2026):**
   * Nova conta → Superconta abre a Nova superconta (À vista | Em crédito), com a categoria fixa e sem seletor;
   * Detalhes, Adicionar e Editar compra, e Editar superconta nas duas modalidades;
   * tela Categorias com as categorias padrão primeiro, com um cadeado;
@@ -531,7 +531,7 @@ As estruturas novas entram em **migrações separadas**, uma por entrega, para p
   * idempotência confirmada;
   * a 6.11 recusa o banco migrado sem gravar e abre o backup v10.
 
-## 9.4 Migrações v12 e v13 — Supercontas [v7 novo, Sino 6.14 (versão candidata)]
+## 9.4 Migrações v12 e v13 — Supercontas [v7 novo, Sino 6.14]
 
 **Estrutura (aditiva, RNF08):** nenhuma tabela, coluna ou linha existente muda.
 * **v12** (`migrar_schema_v12`):
@@ -566,7 +566,12 @@ As estruturas novas entram em **migrações separadas**, uma por entrega, para p
 * Voltar exige restaurar o banco v11. O que tiver sido registrado na 6.14 não é preservado.
 * A recuperação com o mesmo arquivo, byte a byte, exige a **cópia de proteção** feita antes da migração. O backup automático pré-v12 recupera o mesmo conteúdo, mas não o mesmo arquivo.
 
-**Banco pessoal da autora:** migração assistida, por chamada explícita e controlada, com verificações antes e depois e restauração do estado anterior completo em caso de falha em qualquer ponto (v12, v13 ou categorias padrão). Procedimento no anexo, seção 7. **Ainda não executada** (etapa I5).
+**Banco pessoal da autora:** migração assistida, por chamada explícita e controlada, com verificações antes e depois e restauração do estado anterior completo em caso de falha em qualquer ponto (v12, v13 ou categorias padrão). Procedimento no anexo, seção 7. ~~**Ainda não executada** (etapa I5).~~ *Atualização (28/11/2026):* **executada na I5** com o código validado (`043415d`).
+  * `preparar_banco()` executou a v12 e a v13, cada uma com o seu backup automático; `garantir_categorias_padrao()` marcou 1 categoria e criou 1.
+  * O banco resultante ficou idêntico, byte a byte, ao validado na I2.
+  * Validação com os critérios da I2: 0 divergências nos dados e nas consultas.
+  * Conferência final aprovada pela autora. Uma marcação de pagamento desfeita na conferência deixou um registro estornado, sem efeito financeiro, e por decisão dela o banco não foi restaurado.
+  * Detalhes no anexo, seção 7.1.
 
 **Ensaios (I2, 28/11/2026, só em cópias do banco pessoal e no banco fictício):** E1 a E6 e E8, e a verificação de "Cartão de crédito", todos aprovados. E7 dispensado. Resultados no anexo, seção 5. Em resumo:
 * dados da v11 idênticos linha a linha, consultas idênticas às da 6.13.1 e idempotência confirmada;
@@ -824,7 +829,7 @@ Sem o envio real validado em ambiente restrito (E4), o escopo **não** é declar
   * as pendências da 6.12 acima, inclusive D7 e D8, continuam abertas. No item (d) da 6.12, a 6.13 corrigiu e conferiu por capturas as quebras de Início, Categorias e Gráfico em 320 e 380 px; Ajustes e os filtros de Ver status não foram tratados;
   * leitor de tela (Orca, AT-SPI) não testado.
 * **Sino 6.13.1 (12/11/2026, publicada):** recuperou as 52 ocorrências da suíte e restaurou a verificação de legibilidade; **não** corrigiu nenhuma das pendências (a)–(f) acima nem as da 6.12, que continuam abertas. Leitor de tela, AT-SPI e foco pelo teclado real continuam não testados ([sino-6.13.1.md](sino-6.13.1.md), seção 7).
-* **Sino 6.14 (28/11/2026, versão candidata, não publicada):** pendências abertas, **sem correção nesta versão** (D9). A lista completa está no anexo [sino-6.14.md](sino-6.14.md), seção 10.
+* **Sino 6.14 (28/11/2026, ~~versão candidata, não publicada~~ publicada em 28/11/2026):** pendências abertas, **sem correção nesta versão** (D9). A lista completa está no anexo [sino-6.14.md](sino-6.14.md), seção 10.
   * **Da F1:**
     * C4: dica do pagamento parcial cortada;
     * C5: "Pagar total da fatura" em duas linhas em 380 px ou menos;
@@ -838,9 +843,9 @@ Sem o envio real validado em ambiente restrito (E4), o escopo **não** é declar
     * M04: competência de Início preservada depois de criar uma conta;
     * M05: linhas de conta entre 418 e 453 px.
   * **Do Gráfico:** posição estimada da dica das fatias com nomes de três linhas. Componentes sem uso anteriores ao refinamento, mantidos de propósito.
-  * **Documentação:** `docs/paleta_sino.html` ainda mostra 30 cores.
+  * ~~**Documentação:** `docs/paleta_sino.html` ainda mostra 30 cores.~~ *Resolvida (28/11/2026):* a página mostra as 32 cores na ordem do código, e a da v6.0 fica preservada em `docs/paleta_sino_v6.0.html`.
   * **Acessibilidade:** leitor de tela, AT-SPI e foco pelo teclado real não testados nas telas novas.
-  * **Etapas da implantação:** a validação final, a migração real do banco pessoal, a implantação, a publicação e o encerramento (I4 a I7) dependem de autorização da autora.
+  * **Etapas da implantação:** a validação final, a migração real do banco pessoal, a implantação, a publicação e o encerramento (I4 a I7) dependem de autorização da autora. *Atualização (28/11/2026):* I4, I5 e I6 concluídas. Falta só o encerramento formal (I7).
   * As pendências da 6.13 e da 6.12 acima continuam abertas, salvo as atualizações datadas de 28/11/2026.
 * **M13 (Faturas):** conflito C1–C4 e decisões G1–G7 abertos; inclusão no escopo a aprovar. *Atualização (28/11/2026):* as Supercontas da Sino 6.14 (5.57) fazem o agrupamento de compras com regras próprias (D1–D7 e D01–D10). A M13 continua candidata, e a sua conclusão ou o seu encerramento dependem de decisão da autora.
 * ~~**L1:** limpeza das contas antigas de teste.~~ Resolvida em 06/10/2026 pela reinicialização do banco da instalação principal (backup de recuperação e ref6).
@@ -900,7 +905,7 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
 * *Atualização (02/11/2026):* a **nova tela Nova conta** também não é uma entrega desta tabela: é a **Sino 6.11** (P46), sem migração.
 * *Atualização (28/11/2026):*
   * a **F1** foi implementada como as **Supercontas** (Em crédito e À vista, 5.57), com regras próprias aprovadas pela autora, em vez das decisões de Faturas previstas nesta tabela;
-  * viram a **Sino 6.14** (versão candidata, não publicada), com as migrações **v12** e **v13** (9.4);
+  * viram a **Sino 6.14** (~~versão candidata, não publicada~~ publicada em 28/11/2026), com as migrações **v12** e **v13** (9.4);
   * a E16 passa a usar a **v14** (9.1). A coluna "Migração" da E16 fica como registro histórico (~~v10~~ ~~v12~~ → v14).
 
 ## 15.2 Versões
@@ -951,7 +956,7 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
     * **Testes:** suíte de **2.052 testes no estado integrado, sem failures nem errors** (sandbox sem rede, bancos temporários).
     * **Aparência:** capturas antes e depois idênticas (1000 e 320 px, Claro e Escuro; cartões, Parcelada, hover e foco).
     * **Dados:** sem migração (banco na v11).
-  * **Sino 6.14** — **versão candidata, ainda não implantada nem publicada** (sem etiqueta; 5.57; anexo [sino-6.14.md](sino-6.14.md)).
+  * **Sino 6.14** — ~~**versão candidata, ainda não implantada nem publicada** (sem etiqueta; 5.57; anexo [sino-6.14.md](sino-6.14.md)).~~ **Publicada no GitHub em 28/11/2026**, etiqueta anotada `sino-6.14` (5.57; anexo [sino-6.14.md](sino-6.14.md)).
     * **Conteúdo:**
       * Supercontas Em crédito e À vista;
       * categorias padrão protegidas "Cartão de crédito" e "Compras à vista", com a paleta de 32 cores;
@@ -965,12 +970,13 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
       * I2: ensaio de migração em cópias do banco pessoal, aprovado (9.4);
       * D10: conferência visual com uma cópia migrada, aprovada pela autora;
       * I3: esta documentação.
-    * **Ainda não feito:**
-      * I4: validação final;
-      * I5: migração real do banco pessoal e implantação local;
-      * I6: publicação e etiqueta `sino-6.14`;
-      * I7: encerramento.
-    * **Dados:** a `main` continua em `12ed8c8`, e o banco pessoal continua na v11.
+    * ~~**Ainda não feito:** I4, I5, I6 e I7.~~ ~~**Dados:** a `main` continua em `12ed8c8`, e o banco pessoal continua na v11.~~
+    * *Atualização (28/11/2026):*
+      * **I4:** suíte completa com **2.825 testes aprovados** no commit `043415d`;
+      * **I5:** migração assistida do banco pessoal (v11 → v13, idêntica à I2, 0 divergências), `main` local avançada por fast-forward e conferência final aprovada pela autora;
+      * **I6:** publicação no GitHub, com a etiqueta anotada `sino-6.14` no commit de documentação que registra estas etapas. Esse commit difere de `043415d` só em documentação.
+      * **Falta:** I7, o encerramento formal, que depende de autorização.
+    * **Dados:** banco pessoal na v13.
 * Cada entrega com código publicada recebe a próxima versão **menor**:
   * a primeira entrega com código publicada recebe a Sino 6.1; as seguintes recebem 6.2, 6.3, e assim por diante, **na ordem em que forem publicadas**, mesmo que a ordem da tabela mude;
   * uma correção sem funcionalidade nova recebe uma versão de **correção** (por exemplo, 6.3.1).
@@ -995,7 +1001,7 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
 | E12 | **Concluída** (publicada no GitHub em 23/10/2026, commit `6e3241ce87c637fa911797989616fdf972ffc9b6`; suíte completa 1264/1264 depois da A2, sem falhas, erros nem testes ignorados; validação manual F9 concluída; critérios de 11.1 atendidos, com as limitações conhecidas abaixo). *Registro anterior, preservado:* **Implementada e validada; publicação pendente** (23/10/2026; M7, regra 5.48; RF45; RNF09, RNF14; P23; CT136, CT137; decisões M7-A a M7-D, D1–D3, DF1–DF5): cartão "Comparativo por categoria" com **um gráfico por categoria** (alternativa A2, escolhida depois de provas isoladas A2 × A1), larguras individuais pela medição, escala vertical compartilhada, valor em R$ acima de cada coluna (G4), contorno contrastante, rótulos acessíveis com aviso "nome: valor" (sem rolagem ao clicar), rolagem horizontal híbrida, espaços de 5 px (rótulo) e 10 px (barra de rolagem); ordem, cores, valores, rosca e "Sem categoria" inalterados; sem migração. **Testes automatizados:** 126/126 aprovados nos testes específicos depois da A2 (`tests/test_grafico.py` 59, `tests/test_comparativo_categoria.py` 23, `tests/test_legibilidade_temas.py` 28, `tests/test_legibilidade_rnf09.py` 5, `tests/test_sessao_tema.py` 11); a suíte completa (1256/1256, 23/10/2026) foi executada **antes** da A2 e ~~**ainda não foi repetida** depois dela~~ *atualização (23/10/2026):* foi repetida depois da A2, com 1264/1264 aprovados. **Validação manual (F9), em cópia isolada** (sem rede, banco real oculto, serviço de códigos desativado, dados fictícios), **concluída**: *verificado pelo Claude, com capturas e registros:* outubro/2026 com 19 categorias no Claro (mensal; anual 2026; mês sem despesas sem o cartão) e no Escuro, e com 31 categorias no Claro; valores iguais aos esperados; Tab (18/18, 18/18, 30/30), Shift+Tab (18/18 nos dois temas), foco pela tecnologia assistiva (AT-SPI) trazendo à vista rótulos fora da área, clique mostrando o aviso sem rolar, Shift + roda até o fim e de volta, nomes Unicode completos (palavras únicas longas, emojis com ZWJ, marcas combinantes, RTL) e 4 px livres entre a coluna e o contorno de foco; *confirmado manualmente pela autora, sem evidência técnica adicional:* 31 categorias no tema Escuro e a barra de rolagem horizontal visível durante o movimento sem sobrepor os rótulos. **Limitações conhecidas:** deslocamento cosmético de ~6 px ao trazer o primeiro rótulo pela tecnologia assistiva; escala de texto, touchpad real (a roda horizontal X11 não teve efeito na prova anterior) e leitor de tela real não verificados; desempenho de desenho não medido formalmente; a fórmula de largura não é garantia universal; caracteres sem glifo na fonte. ~~Commit e publicação pendentes (F11)~~ *Atualização (23/10/2026):* publicada (F11) | Sino 6.9 |
 | E13 | **Suspensa temporariamente** (24/10/2026, por decisão da autora; não é cancelamento nem conclusão técnica): diagnósticos de leitura da M14 com foco num APK Android pessoal da autora, como experimento separado do piloto com terceiros (D1); consultas às fontes oficiais (D2); ambiente de compilação local isolado no Ubuntu aprovado só para planejamento (D3); D5 (`cryptography` 48.0.0 só no APK) e as demais decisões técnicas **pendentes**. Nenhum APK gerado, nenhuma implementação, nenhuma dependência alterada, nenhum gasto. Retomada condicionada a nova autorização. Registro completo em [E13_M14_continuidade.md](E13_M14_continuidade.md). *Registro anterior, preservado:* ~~Pendente~~ (na linha "E13 a E18, F1") | — |
 | E14 a E18~~, F1~~ | **Pendente** | — |
-| F1 | **Pendente** (não publicada) *(28/11/2026)*: implementada como as Supercontas (5.57), integrada e validada como versão candidata (ensaios de migração e conferência visual aprovados). A situação muda só depois da publicação. As decisões de Faturas (M13, C1–C4, G1–G7) não foram tomadas (13.4) | Sino 6.14 (candidata) |
+| F1 | ~~**Pendente** (não publicada)~~ **Concluída** *(28/11/2026)*: implementada como as Supercontas (5.57) e publicada no GitHub em 28/11/2026, com validação final (2.825 testes) e implantação local aprovada pela autora. *Registro anterior, preservado:* "Pendente (não publicada): integrada e validada como versão candidata; a situação muda só depois da publicação". As decisões de Faturas (M13, C1–C4, G1–G7) não foram tomadas (13.4) | Sino 6.14 |
 
 **Fora das entregas (30/10/2026): Sino 6.10, pagamentos parciais** (5.54, 9.2, P44) — **implementada e validada com ressalvas;** ~~publicação pendente~~ **publicada no GitHub em 30/10/2026** (etiqueta `sino-6.10`): suíte 1.593/1.593 (1.595/1.595 depois da nova versão da Política, P45); migração v9 → v10 ensaiada em cópias isoladas (banco oficial, cinco backups, banco fictício, execução repetida, interrupção real e abertura pela 6.9.1); RNF06 atendido na camada Python e, na janela real, no cenário distribuído, com a ressalva já conhecida do pior caso; validação manual parcial (A2, R1/I3, A5); Orca não executado. Pendências em 13.4.
 
@@ -1023,11 +1029,11 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
 * **Pendências:** as da 6.13 e da 6.12 continuam abertas (13.4).
 
 **Fora das entregas E1–E18 (28/11/2026): Sino 6.14, Supercontas, categorias padrão e Gráfico** (F1; 5.57, 9.4, anexo [sino-6.14.md](sino-6.14.md))
-* **Situação:** **versão candidata, não implantada nem publicada.** I0 a I3 e a conferência visual (D10) concluídas; I4 a I7 dependem de autorização.
-* **Testes técnicos:** suíte de 2.825 testes aprovada no protótipo encerrado (`357881f`). O código da integração é o mesmo, com uma linha de comentário a mais. A suíte completa no commit final da integração é a validação I4.
+* **Situação:** ~~**versão candidata, não implantada nem publicada.** I0 a I3 e a conferência visual (D10) concluídas; I4 a I7 dependem de autorização.~~ **Publicada no GitHub em 28/11/2026** (etiqueta `sino-6.14`). I0 a I6 e a D10 concluídas; o encerramento formal (I7) depende de autorização.
+* **Testes técnicos:** suíte de 2.825 testes aprovada no protótipo encerrado (`357881f`). O código da integração é o mesmo, com uma linha de comentário a mais. A suíte completa no commit final da integração é a validação I4. *Atualização (28/11/2026):* I4 concluída, com **2.825 testes aprovados** no commit `043415d`.
 * **Ensaios de migração (I2):** E1 a E6, E8 e a verificação de "Cartão de crédito" aprovados em cópias do banco pessoal. E7 dispensado. O primeiro E4, interrompido por queda de energia, foi preservado e refeito em pasta nova (E4b).
 * **Conferência visual com dados reais (D10):** aprovada pela autora em 28/11/2026, numa cópia de trabalho do banco pessoal migrado.
-* **Dados:** banco pessoal na v11, sem alteração. A migração assistida é a etapa I5.
+* **Dados:** ~~banco pessoal na v11, sem alteração. A migração assistida é a etapa I5.~~ *Atualização (28/11/2026):* banco pessoal migrado para a **v13** na I5 (9.4), com 0 divergências na validação. Conferência final aprovada pela autora.
 * **Pendências:** registradas em 13.4.
 
 **Situação geral após a Sino 6.12 (10/11/2026; registro de continuidade, sem nova decisão e sem nova ordem de prioridade):**
@@ -1079,6 +1085,7 @@ Legenda:
 | Versão | Data | Descrição |
 |---|---|---|
 | 6.0 | 23/09/2026 – 04/10/2026 | Ver a [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) (preservada sem alterações). |
+| 7.0 (revisão) | 28/11/2026 (publicação da Sino 6.14; I4, I5 e I6) | **Sino 6.14 publicada** no GitHub em 28/11/2026, com a etiqueta anotada `sino-6.14`.<br>• **I4:** 2.825 testes aprovados no commit `043415d`.<br>• **I5:** banco pessoal migrado da v11 para a v13 pela migração assistida (idêntico à I2, 0 divergências) e conferência final aprovada pela autora.<br>• Atualizados 5.57, 9.4, 13.4, 15.1, 15.2 e 15.3, com os registros anteriores preservados.<br>• `docs/paleta_sino.html` com as 32 cores; a página da v6.0 fica preservada em `docs/paleta_sino_v6.0.html`.<br>• Encerramento formal (I7) pendente. Só documentação. |
 | 7.0 (revisão) | 28/11/2026 (Sino 6.14, versão candidata; I3) | **Documentação da Sino 6.14**, versão candidata integrada na branch `integracao/sino-6.14`: ensaios de migração e conferência visual com dados reais aprovados. **Não implantada nem publicada.**<br>• Nova 5.57 e novo anexo versionado [sino-6.14.md](sino-6.14.md): Supercontas Em crédito e À vista, categorias padrão protegidas (regra D03), paleta de 32 cores, M01–M03 e Gráfico GR01–GR04. Os documentos do protótipo, [f1-supercontas-etapa-isolada.md](f1-supercontas-etapa-isolada.md) e [f1-avista.md](f1-avista.md), entram como histórico.<br>• Nova 9.4: migrações v12 e v13, ensaios I2 e volta à versão anterior. 9.1: os Comprovantes passam à **v14** (D3).<br>• 5.48 substituída pelo GR01, com atualização datada; RNF09 sem a exceção da faixa invisível (DF3); seção 8; 13.4 (pendências da 6.14; 6.13 (e) obsoleta; 6.12 (k) e M13 atualizadas); 15.1, 15.2 e 15.3 atualizadas.<br>• D4 da integração encerrada com a regra D03 mantida integralmente. Registros anteriores preservados. Só documentação. |
 | 7.0 (revisão) | 12/11/2026 (publicação da Sino 6.13.1) | **Sino 6.13.1 publicada** no GitHub em 12/11/2026, com a etiqueta anotada `sino-6.13.1`. Versão de correção: testes das 52 ocorrências da 6.13 atualizados, percurso de legibilidade restaurado e cor explícita (RNF09) nos cartões de tipo (A) e no campo "Valor por parcela (estimado)" (B1). Suíte 2.052, sem failures nem errors.<br>• Novo anexo [sino-6.13.1.md](sino-6.13.1.md); atualizados 5.56, RNF09, 13.4, 15.2 e 15.3.<br>• **Correção rastreável** do registro da 6.13 (15.2 e 15.3): o ponto de interrupção dos testes de legibilidade mudou no commit `05bfd54`; o texto original foi preservado.<br>• Sem migração (v11), sem mudança de regras, Termos de Uso ou Política de Privacidade. |
 | 7.0 (revisão) | 12/11/2026 (publicação da Sino 6.13) | **Sino 6.13 publicada** no GitHub em 12/11/2026, com a etiqueta anotada `sino-6.13`.<br>• Nova 5.56 e anexo versionado [sino-6.13.md](sino-6.13.md): modernização visual de Início, Ver status, Contas em atraso, Categorias e Gráfico; Nova conta com os tipos no formulário e a Superconta só visual; "Alterar término da recorrência" (B1–B7) com salvamento atômico; 16 categorias predefinidas para usuários novos (RF14); logotipo.<br>• Seção 8, 13.4 (pendências da 6.13), 15.2 e 15.3 atualizadas; atualização datada no registro de continuidade da 6.12.<br>• Sem migração (v11). F1 continua futura. Registros anteriores preservados. Só documentação. |

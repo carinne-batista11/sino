@@ -26,8 +26,8 @@ A **v6.0**, descrita na [ERS v6.0](docs/ERS_Controle_de_Contas_v6.0.md), está *
 - **Tela Principal** com o total do mês, todas as contas do mês, atalho para editar e aviso de contas em atraso; tela **"Ver status"** com filtros. *Na Sino 6.13 (publicada em 12/11/2026):* Início, Categorias e Gráfico com visual modernizado, Nova conta com os tipos no próprio formulário, "Alterar término da recorrência" em Editar conta e o novo logotipo.
 - **Detalhes da conta** com emoji e cor da categoria, status ao lado do pagamento e sempre os mesmos campos: valor, vencimento, categoria, parcela ("Parcela 3 de 12"), recorrência e descrição. *Na Sino 6.12 (publicada em 10/11/2026):* "Parcela X de Y" só nas parceladas e "Ocorrência X de Y" nas recorrências.
 - **Gráfico** mensal e anual: total do período, total pago, evolução dos gastos, distribuição por categoria e comparação com o período anterior.
-- **Categorias** com emoji e cor própria: 11 prontas para usar e até 30 por usuário. *Na Sino 6.13 (publicada em 12/11/2026):* 16 prontas para quem se cadastra (quem já tem conta mantém as suas). *Na Sino 6.14 (versão candidata, não publicada):* mais as categorias padrão protegidas "Cartão de crédito" e "Compras à vista", fora do limite de 30.
-- **Supercontas** *(Sino 6.14, versão candidata, não publicada)*: **Em crédito**, com uma fatura por mês que agrupa compras únicas, recorrentes e parceladas; e **À vista**, que agrupa despesas já pagas por mês.
+- **Categorias** com emoji e cor própria: 11 prontas para usar e até 30 por usuário. *Na Sino 6.13 (publicada em 12/11/2026):* 16 prontas para quem se cadastra (quem já tem conta mantém as suas). *Na Sino 6.14 (publicada em 28/11/2026):* mais as categorias padrão protegidas "Cartão de crédito" e "Compras à vista", fora do limite de 30.
+- **Supercontas** *(Sino 6.14, publicada em 28/11/2026)*: **Em crédito**, com uma fatura por mês que agrupa compras únicas, recorrentes e parceladas; e **À vista**, que agrupa despesas já pagas por mês.
 - **Ajustes**: nome, e-mail, senha, tema **Claro ou Escuro**, Termos de Uso e Política de Privacidade, sair e **excluir a conta**.
 - **Contas de usuário** com aceite dos Termos, senha mínima de 8 caracteres armazenada com PBKDF2 e confirmação do e-mail por **código** (cadastro, alteração de e-mail e "Esqueci minha senha").
 - **Fechamento seguro**: fechar a janela enquanto um cadastro, uma alteração de e-mail ou uma recuperação de senha é gravado espera o fim da gravação.
@@ -82,14 +82,15 @@ A [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md) é o plano em andamento, divid
   - **Banco de dados:** sem mudança (continua na versão 11).
   - **Testes:** 2.052 testes automáticos, sem falhas nem erros.
   - **Documentação:** [anexo da 6.13.1](docs/sino-6.13.1.md).
-- **Sino 6.14** *(versão candidata em 28/11/2026, integrada e aprovada na conferência visual; **ainda não implantada nem publicada**; [notas da versão](docs/notas-da-versao.md))*: Supercontas, categorias padrão e Gráfico.
+- **Sino 6.14** ~~(versão candidata em 28/11/2026, integrada e aprovada na conferência visual; ainda não implantada nem publicada)~~ *(publicada no GitHub em 28/11/2026, etiqueta `sino-6.14`; [notas da versão](docs/notas-da-versao.md))*: Supercontas, categorias padrão e Gráfico.
   - **O que traz:**
     - **Superconta Em crédito**: compras agrupadas numa fatura por mês, com total estimado ou informado, compras únicas, recorrentes e parceladas, e pagamentos parciais;
     - **Superconta À vista**: despesas já pagas (Débito, Pix ou Dinheiro) agrupadas por mês;
     - categorias padrão protegidas "Cartão de crédito" e "Compras à vista", com 32 cores na paleta;
     - Gráfico com o painel único "Gastos por categoria" (rosca e lista de todas as categorias), a "Evolução" em largura total e a dica nas fatias.
   - **Banco de dados:** passa da versão **11** para a **13** (só acrescenta estruturas, com backup antes de cada migração). A Sino 6.13.1 não abre o banco atualizado sem restaurar a cópia anterior. Os Comprovantes passam a usar a futura versão 14.
-  - **Testes:** 2.825 testes automáticos aprovados no protótipo encerrado; ensaios de migração e recuperação sobre cópias do banco pessoal aprovados; conferência visual da autora com uma cópia migrada aprovada.
+  - **Testes:** 2.825 testes automáticos aprovados no protótipo encerrado e na validação final da versão (`043415d`); ensaios de migração e recuperação sobre cópias do banco pessoal aprovados; conferência visual da autora com uma cópia migrada aprovada.
+  - **Implantação local (28/11/2026):** banco pessoal da autora migrado para a versão 13 pela migração assistida, com 0 divergências na validação dos dados, e conferência final aprovada pela autora.
   - **Documentação:** [anexo da 6.14](docs/sino-6.14.md); histórico do desenvolvimento em [F1 sobre a 6.13.1](docs/f1-supercontas-etapa-isolada.md) e [F1 À Vista](docs/f1-avista.md). Fora das entregas E1–E18 (5.57 da ERS v7.0).
 - **E14–E15 pendentes:** preparação e piloto da disponibilização para outras pessoas.
 - **E16–E18 pendentes:** comprovantes em imagem e backup completo.
@@ -216,7 +217,7 @@ Com o ambiente virtual `.venv` ativado e as dependências instaladas (veja "Como
 python3 -m unittest discover tests
 ```
 
-A suíte (879 testes na entrega da v6.0; 1070 na Sino 6.3; 1.595 na Sino 6.10; 1.615 na Sino 6.11; 1.894 na Sino 6.12; 2.050 na Sino 6.13, com 52 falhas preexistentes; 2.052 na Sino 6.13.1, sem falhas; 2.825 na Sino 6.14, versão candidata) precisa do `.venv`: o cliente do serviço de códigos usa o `cryptography`, instalado pelo `requirements.txt`. Ela cobre a camada de dados (recorrência e geração de ocorrências, edição e exclusão com escopo, pagamentos, categorias e autenticação), as telas e o cliente do serviço de códigos. Cada teste de dados roda em um banco SQLite temporário e isolado, sem tocar nos dados reais do aplicativo. Nenhum teste acessa a rede externa; alguns usam conexões locais em `127.0.0.1` e os comandos `git`, `tar` e `ss` (Linux).
+A suíte (879 testes na entrega da v6.0; 1070 na Sino 6.3; 1.595 na Sino 6.10; 1.615 na Sino 6.11; 1.894 na Sino 6.12; 2.050 na Sino 6.13, com 52 falhas preexistentes; 2.052 na Sino 6.13.1, sem falhas; 2.825 na Sino 6.14) precisa do `.venv`: o cliente do serviço de códigos usa o `cryptography`, instalado pelo `requirements.txt`. Ela cobre a camada de dados (recorrência e geração de ocorrências, edição e exclusão com escopo, pagamentos, categorias e autenticação), as telas e o cliente do serviço de códigos. Cada teste de dados roda em um banco SQLite temporário e isolado, sem tocar nos dados reais do aplicativo. Nenhum teste acessa a rede externa; alguns usam conexões locais em `127.0.0.1` e os comandos `git`, `tar` e `ss` (Linux).
 
 Os testes do serviço de códigos (`servidor/`; 151 testes na v6.0, 260 na Sino 6.3) usam Node.js 24 e rodam localmente, sem conta em serviços externos:
 
@@ -245,8 +246,8 @@ tests/      testes automatizados do aplicativo
 - [Contrato do serviço de códigos](docs/contrato-servico-codigos.md)
 - [Validação da Etapa 8](docs/validacao-etapa8.md): resumo das validações manuais, com ressalvas
 - [Desempenho da v6.0](docs/desempenho-v6.md): ambiente, método e resultados da medição com 1.000 contas
-- [Sino 6.14 (versão candidata)](docs/sino-6.14.md): Supercontas, categorias padrão, Gráfico, migrações v12 e v13, ensaios e procedimento de migração assistida
-- [Paleta das categorias](docs/paleta_sino.html): as 30 cores das categorias (a Sino 6.14 acrescenta fúcsia e marrom, que a página ainda não mostra), com as 11 categorias criadas automaticamente. É uma página HTML: depois de clonar o repositório, abra o arquivo no navegador (por exemplo, `xdg-open docs/paleta_sino.html` no Linux); no GitHub, o link mostra só o código-fonte da página.
+- [Sino 6.14](docs/sino-6.14.md): Supercontas, categorias padrão, Gráfico, migrações v12 e v13, ensaios e procedimento de migração assistida
+- [Paleta das categorias](docs/paleta_sino.html): as 32 cores das categorias da Sino 6.14, na ordem do seletor, com as 16 categorias criadas para usuários novos e as 2 categorias padrão das supercontas (a página da v6.0, com 30 cores e 11 categorias, está em [paleta_sino_v6.0.html](docs/paleta_sino_v6.0.html)). É uma página HTML: depois de clonar o repositório, abra o arquivo no navegador (por exemplo, `xdg-open docs/paleta_sino.html` no Linux); no GitHub, o link mostra só o código-fonte da página.
 
 Versões anteriores da ERS e os protótipos de interface estão em [`docs/`](docs/).
 
