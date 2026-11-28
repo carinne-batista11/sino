@@ -322,7 +322,9 @@ class TestNovaContaSuperconta(TesteF1Interface):
         rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
         self.assertTrue({"Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
                          "Detalhamento da fatura", "Descrição (opcional)"} <= rotulos)
-        self.assertNotIn("Categoria", rotulos)  # E2 (D03): a categoria vem da modalidade
+        # E2 (D03): a categoria vem da modalidade; AV03 (27/11/2026): visível só como campo fixo, nunca seletor.
+        self.assertTrue(self.campo(pagina, "Categoria").read_only)
+        self.assertFalse(any(isinstance(c, ft.Dropdown) and c.label == "Categoria" for c in self.todos(pagina)))
         self.assertEqual(self.campo(pagina, "Detalhamento da fatura").value, "Adicione suas compras depois de salvar.")
         self.assertIsNone(self.por_data(pagina, "superconta_em_desenvolvimento"))  # a faixa da 6.13 saiu
         self.assertEqual(self.rodape(pagina), ["Cancelar", "Salvar e adicionar compra", "Salvar superconta"])

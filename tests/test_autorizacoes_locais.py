@@ -92,7 +92,8 @@ class TesteCadastro(BaseAutorizacoes):
                                           relogio=Relogio())
         self.assertEqual(self.usuario("pessoa@sino.com"),
                          (usuario_id, "Pessoa", "Pessoa@Sino.com", 1, self.HOJE.isoformat()))
-        self.assertEqual(len(db.listar_categorias(usuario_id)), len(db.CATEGORIAS_PRE_CRIADAS))
+        # F1 À Vista, AV02 (27/11/2026): o catálogo + a "Compras à vista" criada no cadastro.
+        self.assertEqual(len(db.listar_categorias(usuario_id)), len(db.CATEGORIAS_PRE_CRIADAS) + 1)
         self.assertEqual(self.autorizacoes(), [(aut.jti, "cadastro", EXP)])
         self.assertEqual(db.verificar_login("pessoa@sino.com", "senhaforte1")["id"], usuario_id)
 

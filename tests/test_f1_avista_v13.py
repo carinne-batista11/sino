@@ -139,10 +139,11 @@ class TestBancoNovoV13(BaseV13):
 
     def test_nada_alem_da_estrutura_categorias_e_compras_sem_valores_novos(self):
         """E1: nenhuma regra de negócio -- forma de pagamento e competências excluídas vazias. E2 (D03): só
-        a "Cartão de crédito" do catálogo fica marcada (testes em test_f1_avista_e2_categorias)."""
+        a "Cartão de crédito" do catálogo fica marcada (testes em test_f1_avista_e2_categorias). AV02
+        (27/11/2026): a "Compras à vista" passa a existir sempre, criada no cadastro."""
         self.popular()
-        self.assertEqual(self.consultar("SELECT nome, chave FROM categorias WHERE chave IS NOT NULL"),
-                         [("Cartão de crédito", "cartao_credito")])
+        self.assertEqual(self.consultar("SELECT nome, chave FROM categorias WHERE chave IS NOT NULL ORDER BY chave"),
+                         [("Cartão de crédito", "cartao_credito"), ("Compras à vista", "compras_avista")])
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_lancamentos WHERE forma_pagamento IS NOT NULL"),
                          [(0,)])
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_competencias_excluidas"), [(0,)])
@@ -413,9 +414,14 @@ class TestRestricoesV13(BaseV13):
                     (categorias_outro["Cartão de crédito"],))  # outro usuário: permitido
         with self.assertRaises(sqlite3.IntegrityError):
             self.gravar("UPDATE categorias SET chave = 'cartao_credito' WHERE id = ?", (self.cat["Lazer"],))
+        # AV02 (27/11/2026): a "Compras à vista" já existe desde o cadastro -- a mesma chave em outra categoria
+        # do usuário é recusada; liberada a original, a outra chave vale para outra categoria.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.gravar("UPDATE categorias SET chave = 'compras_avista' WHERE id = ?", (self.cat["Lazer"],))
+        self.gravar("UPDATE categorias SET chave = NULL WHERE id = ?", (self.cat["Compras à vista"],))
         self.gravar("UPDATE categorias SET chave = 'compras_avista' WHERE id = ?", (self.cat["Lazer"],))
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM categorias WHERE chave IS NULL")[0][0],
-                         self.consultar("SELECT COUNT(*) FROM categorias")[0][0] - 3)  # várias sem chave
+                         self.consultar("SELECT COUNT(*) FROM categorias")[0][0] - 4)  # várias sem chave
 
     def test_competencia_excluida_unica_e_com_superconta_existente(self):
         self.gravar("INSERT INTO f1_competencias_excluidas VALUES (?, '2026-10')", (self.nubank,))

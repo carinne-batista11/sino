@@ -604,8 +604,11 @@ class TestSuperconta(Base):
     def test_formulario_visual_e_mensagem(self):
         self.assertTrue(self.selecionado(self.com_data("modalidade_credito")))  # E5: cartões de modalidade
         # F1 À Vista, E2 (D03): sem o seletor de Categoria (a superconta recebe a categoria da modalidade).
+        # AV03 (27/11/2026): a Categoria aparece como campo fixo, somente leitura, ao lado do Detalhamento.
         self.assertEqual(self.rotulos(), ["Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
-                                          "Detalhamento da fatura", "Descrição (opcional)"])
+                                          "Categoria", "Detalhamento da fatura", "Descrição (opcional)"])
+        self.assertTrue(self.campo("Categoria").read_only)
+        self.assertIsInstance(self.campo("Categoria"), ft.TextField)
         # F1 sobre a 6.13.1: a faixa "Supercontas em desenvolvimento" saiu (a Superconta grava).
         textos = [c.value for c in self.controles(ft.Text)]
         self.assertNotIn(main.TITULO_SUPERCONTA_EM_DESENVOLVIMENTO, textos)
@@ -636,7 +639,9 @@ class TestSuperconta(Base):
         self.escrever("Nome da superconta", "Cartão")
         self.escrever("Valor total da fatura", "800,00")
         # F1 À Vista, E2 (D03): não há seletor de categoria (nem "+ Nova categoria") na Superconta.
-        self.assertFalse(any(c.label == "Categoria" for c in self.controles((ft.TextField, ft.Dropdown))))
+        # AV03 (27/11/2026): só o campo fixo (somente leitura), nunca um seletor.
+        self.assertFalse(any(c.label == "Categoria" for c in self.controles(ft.Dropdown)))
+        self.assertTrue(all(c.read_only for c in self.controles(ft.TextField) if c.label == "Categoria"))
         con = db.conectar()
         try:
             antes = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for (t,) in con.execute(

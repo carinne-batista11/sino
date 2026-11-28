@@ -2,6 +2,7 @@
 database.py — Camada de banco de dados do Sino (v2)
 """
 
+import unicodedata
 import sqlite3
 import hashlib
 import os
@@ -4377,8 +4378,10 @@ def inicializar_categorias_padrao(usuario_id):
 
 
 def _inserir_categorias_padrao(cursor, usuario_id):
-    """Insere o catálogo pré-criado na transação de quem chama; devolve os ids. E2 (D03): no schema
-    v13, a "Cartão de crédito" do catálogo já nasce marcada como categoria padrão das supercontas."""
+    """Insere o catálogo pré-criado na transação de quem chama; devolve os ids do catálogo. E2 (D03): no
+    schema v13, a "Cartão de crédito" do catálogo já nasce marcada como categoria padrão das supercontas;
+    AV02 (27/11/2026): a "Compras à vista" também é criada aqui (fora da lista devolvida, que continua a
+    do catálogo de 16)."""
     ids_criados = []
     for indice, (nome, icone) in enumerate(CATEGORIAS_PRE_CRIADAS):
         cursor.execute(
@@ -4405,7 +4408,30 @@ def listar_categorias(usuario_id):
     )
     linhas = cursor.fetchall()
     conexao.close()
-    return [{"id": l[0], "nome": l[1], "icone": l[2], "cor": l[3], "padrao": l[4] is not None} for l in linhas]
+    return [{"id": l[0], "nome": l[1], "icone": l[2], "cor": l[3], "padrao": l[4] is not None, "chave": l[4]}
+            for l in linhas]
+
+
+def _chave_alfabetica(nome):
+    """AV02 (27/11/2026): ordem alfabética da tela Categorias -- sem distinguir maiúsculas nem acentos
+    ("Água" junto de "Animais", não depois de "Viagem"); empate desfeito pelo nome original."""
+    sem_acentos = "".join(c for c in unicodedata.normalize("NFD", str(nome or "")) if not unicodedata.combining(c))
+    return (" ".join(sem_acentos.split()).casefold(), str(nome or ""))
+
+
+def ordenar_categorias_da_tela(categorias):
+    """AV02 (27/11/2026): ordem obrigatória da tela Categorias -- "Cartão de crédito", "Compras à vista" e
+    as demais em ordem alfabética. Recebe a lista de `listar_categorias`; não muda nada no banco."""
+    posicao = {chave: i for i, chave in enumerate(CHAVES_CATEGORIAS_PADRAO)}
+    return sorted(categorias, key=lambda c: (0, posicao[c["chave"]], "") if c.get("chave") in posicao
+                  else (1, 0, _chave_alfabetica(c["nome"])))
+
+
+def categoria_padrao_da_modalidade(usuario_id, modalidade):
+    """AV03 (27/11/2026): a categoria padrão da modalidade ('credito' ou 'avista') do usuário, como em
+    `listar_categorias`, só para exibir (nunca cria). Sem ela (banco antes da rotina), None."""
+    chave = CATEGORIA_DA_MODALIDADE[modalidade]
+    return next((c for c in listar_categorias(usuario_id) if c["chave"] == chave), None)
 
 
 # ------------------------------------------------------------------
@@ -4417,8 +4443,11 @@ def listar_categorias(usuario_id):
 #    * reaproveitamento: uma categoria existente com o nome (ignorando
 #      maiúsculas e espaços) é marcada, mantendo id, ícone e cor; havendo mais
 #      de uma, a de menor id (as outras seguem como categorias comuns);
-#    * criação: só quando falta e uma superconta da modalidade precisa dela
-#      (no cadastro, a "Cartão de crédito" do catálogo já nasce marcada);
+#    * criação: AV02 (27/11/2026) -- as duas existem sempre, para todos os
+#      usuários, com ou sem supercontas (antes: só quando uma superconta da
+#      modalidade precisava dela). No cadastro, a "Cartão de crédito" do
+#      catálogo já nasce marcada e a "Compras à vista" é criada; a rotina de
+#      inicialização cria as que faltarem para os usuários existentes;
 #    * atribuição: a superconta recebe a categoria da sua modalidade;
 #    * proteção: nome, ícone, cor e exclusão (editar_categoria/excluir_categoria
 #      recusam); os nomes são reservados (criar/renomear recusam);
@@ -4502,17 +4531,15 @@ def categoria_da_modalidade_no_cursor(cursor, usuario_id, modalidade):
 
 def _garantir_categorias_padrao_no_cursor(cursor, usuario_id):
     """Marca/cria as categorias padrão do usuário e atribui a de cada modalidade às supercontas dele.
-    Idempotente: na segunda vez não grava nada. Devolve o que mudou."""
+    AV02 (27/11/2026): as duas são garantidas sempre, mesmo sem nenhuma superconta (reaproveitando a
+    existente com o nome, como na E2). Idempotente: na segunda vez não grava nada. Devolve o que mudou."""
     mudancas = {"marcadas": 0, "criadas": 0, "supercontas": 0}
     tem_supercontas = _tabela_existe(cursor, TABELA_F1_SUPERCONTAS)
     for modalidade, chave in CATEGORIA_DA_MODALIDADE.items():
-        precisa = tem_supercontas and cursor.execute(
-            "SELECT 1 FROM f1_supercontas WHERE usuario_id = ? AND modalidade = ? LIMIT 1",
-            (usuario_id, modalidade)).fetchone() is not None
-        categoria_id, feito = _categoria_padrao_no_cursor(cursor, usuario_id, chave, criar=precisa)
+        categoria_id, feito = _categoria_padrao_no_cursor(cursor, usuario_id, chave, criar=True)
         if feito in ("marcada", "criada"):
             mudancas[feito + "s"] += 1
-        if precisa:
+        if tem_supercontas:
             cursor.execute("UPDATE f1_supercontas SET categoria_id = ? WHERE usuario_id = ? AND modalidade = ? "
                            "AND categoria_id IS NOT ?", (categoria_id, usuario_id, modalidade, categoria_id))
             mudancas["supercontas"] += cursor.rowcount

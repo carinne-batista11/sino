@@ -4,7 +4,10 @@ test_f1_avista_e2_categorias.py — F1 À Vista, E2 (25/11/2026): categorias pad
 "Cartão de crédito" (modalidade crédito) e "Compras à vista" (modalidade à vista), marcadas por
 `categorias.chave` (schema v13, sem nova versão):
   * reaproveitamento da existente com o nome (mesmo id, ícone e cor; maiúsculas e espaços ignorados;
-    duplicadas: a de menor id) e criação só quando falta e uma superconta da modalidade precisa;
+    duplicadas: a de menor id) e criação quando falta -- AV02 (27/11/2026): as duas existem SEMPRE, para
+    todos os usuários, com ou sem supercontas (antes: só quando uma superconta da modalidade precisava). Os
+    testes que esperavam a regra antiga foram atualizados para a nova, com o mesmo rigor (marcadas, criadas,
+    ids, ícones, cores e chaves conferidos);
   * rotina idempotente (`db.garantir_categorias_padrao`, na inicialização): sem nada a fazer, nada é gravado;
   * atribuição automática pela modalidade (criação e supercontas existentes, D04);
   * proteção (nome, ícone, cor, exclusão), nomes reservados, fora do limite de 30 e dos seletores;
@@ -70,26 +73,32 @@ class BaseE2(TesteComBancoTemporario):
 
 # ============================================================================ criação e reaproveitamento
 class TestCriacaoEReaproveitamento(BaseE2):
-    def test_cadastro_marca_a_cartao_do_catalogo_sem_criar_compras_a_vista(self):
-        self.assertEqual(len(self.cat), 16)  # o catálogo continua com 16
+    def test_cadastro_marca_a_cartao_do_catalogo_e_cria_compras_a_vista(self):
+        # AV02: o catálogo de 16 + "Compras à vista" (antes: só com uma superconta à vista).
+        self.assertEqual(len(self.cat), 17)
         cartao = self.categoria(self.cat[CARTAO])
         self.assertEqual(cartao[2:], (CARTAO, "\U0001F4B3", "#A990D8", "cartao_credito"))
-        self.assertEqual(self.chaves(), {"cartao_credito": self.cat[CARTAO]})  # sem à vista, sem "Compras à vista"
-        self.assertEqual([c["padrao"] for c in db.listar_categorias(self.usuario) if c["nome"] == CARTAO], [True])
-        self.assertEqual(sum(c["padrao"] for c in db.listar_categorias(self.usuario)), 1)
+        avista = self.categoria(self.cat[AVISTA])
+        self.assertEqual(avista[2:], (AVISTA, "\U0001F4B5", "#1976D2", "compras_avista"))
+        self.assertEqual(self.chaves(), {"cartao_credito": self.cat[CARTAO], "compras_avista": self.cat[AVISTA]})
+        self.assertEqual(self.consultar("SELECT COUNT(*) FROM f1_supercontas"), [(0,)])  # sem nenhuma superconta
+        self.assertEqual(sorted(c["nome"] for c in db.listar_categorias(self.usuario) if c["padrao"]), [CARTAO, AVISTA])
+        self.assertEqual(db.contar_categorias_personalizaveis(self.usuario), 15)  # as padrão fora do limite
 
     def test_cadastro_pelo_fluxo_real_tambem_marca(self):
         outro = self.criar_usuario(email="outro@sino.com")
         db.inicializar_categorias_padrao(outro)
-        self.assertEqual(list(self.chaves(outro)), ["cartao_credito"])
+        self.assertEqual(sorted(self.chaves(outro)), ["cartao_credito", "compras_avista"])
 
     def test_reaproveita_a_existente_com_mesmo_id_icone_e_cor(self):
         self.executar("UPDATE categorias SET icone = '🏦', cor = '#00ACC1' WHERE id = ?", (self.cat[CARTAO],))
         self.legado()
         antes = self.categoria(self.cat[CARTAO])
-        self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 1, "criadas": 0, "supercontas": 0})
+        # AV02: as duas existentes com o nome são marcadas (nenhuma criada), mesmo sem supercontas.
+        self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 2, "criadas": 0, "supercontas": 0})
         self.assertEqual(self.categoria(self.cat[CARTAO]), antes[:5] + ("cartao_credito",))
-        self.assertEqual(len(db.listar_categorias(self.usuario)), 16)
+        self.assertEqual(self.chaves()["compras_avista"], self.cat[AVISTA])
+        self.assertEqual(len(db.listar_categorias(self.usuario)), 17)
 
     def test_reaproveitamento_ignora_maiusculas_e_espacos_e_escolhe_a_de_menor_id(self):
         self.legado()
@@ -97,21 +106,27 @@ class TestCriacaoEReaproveitamento(BaseE2):
         duplicada = self.executar("INSERT INTO categorias (usuario_id, nome, cor) VALUES (?, ?, '#0097A7')",
                                   (self.usuario, CARTAO))
         db.garantir_categorias_padrao()
-        self.assertEqual(self.chaves(), {"cartao_credito": self.cat[CARTAO]})
+        self.assertEqual(self.chaves(), {"cartao_credito": self.cat[CARTAO], "compras_avista": self.cat[AVISTA]})
         self.assertIsNone(self.categoria(duplicada)[5])  # a outra segue como categoria comum, sem mescla
         self.assertEqual(self.categoria(self.cat[CARTAO])[2], "  cartão   DE crédito ")  # nome preservado
 
     def test_acento_diferente_nao_e_o_mesmo_nome(self):
         self.legado()
         self.executar("UPDATE categorias SET nome = 'Cartao de credito' WHERE id = ?", (self.cat[CARTAO],))
-        db.garantir_categorias_padrao()
-        self.assertEqual(self.chaves(), {})  # sem superconta, nada é criado
+        self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 1, "criadas": 1, "supercontas": 0})
+        # Sem acento não é o mesmo nome: a "Cartao de credito" segue comum e a padrão é criada (AV02).
+        self.assertIsNone(self.categoria(self.cat[CARTAO])[5])
+        self.assertNotEqual(self.chaves()["cartao_credito"], self.cat[CARTAO])
+        self.assertEqual(self.chaves()["compras_avista"], self.cat[AVISTA])
 
-    def test_cria_a_cartao_quando_falta_e_uma_superconta_precisa(self):
+    def test_cria_a_cartao_quando_falta_mesmo_sem_superconta(self):
         self.executar("DELETE FROM categorias WHERE id = ?", (self.cat[CARTAO],))
+        # AV02: a rotina cria a que falta mesmo sem nenhuma superconta (antes: só quando uma precisava).
+        self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 0, "criadas": 1, "supercontas": 0})
+        nova = self.chaves()["cartao_credito"]
         self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 0, "criadas": 0, "supercontas": 0})
         sc = supercontas.criar_superconta(self.usuario, "Nubank", 100.0, "2026-09-20")
-        nova = self.chaves()["cartao_credito"]
+        self.assertEqual(self.chaves()["cartao_credito"], nova)  # reaproveitada, sem outra criação
         self.assertEqual(self.categoria(nova)[2:], (CARTAO, "\U0001F4B3", "#A990D8", "cartao_credito"))
         self.assertEqual(supercontas.obter_superconta(sc)["categoria_id"], nova)
 
@@ -124,6 +139,8 @@ class TestCriacaoEReaproveitamento(BaseE2):
         self.assertEqual(self.categoria(self.chaves()["cartao_credito"])[4], esperada)
 
     def test_compras_a_vista_criada_para_superconta_a_vista(self):
+        # Usuário de antes da AV02 (sem "Compras à vista") com uma superconta à vista.
+        self.executar("DELETE FROM categorias WHERE id = ?", (self.cat[AVISTA],))
         sc = self.superconta_avista()
         self.assertEqual(db.garantir_categorias_padrao(), {"marcadas": 0, "criadas": 1, "supercontas": 1})
         avista = self.chaves()["compras_avista"]
@@ -131,7 +148,9 @@ class TestCriacaoEReaproveitamento(BaseE2):
         self.assertEqual(self.consultar("SELECT categoria_id FROM f1_supercontas WHERE id = ?", (sc,)), [(avista,)])
 
     def test_compras_a_vista_existente_e_reaproveitada(self):
-        # O nome é reservado desde a E2: uma "Compras à vista" de antes só existe gravada direto.
+        # O nome é reservado desde a E2: uma "Compras à vista" de antes só existe gravada direto. AV02: o
+        # usuário é de antes da AV02 (sem a criada no cadastro).
+        self.executar("DELETE FROM categorias WHERE id = ?", (self.cat[AVISTA],))
         propria = self.executar("INSERT INTO categorias (usuario_id, nome, icone, cor) VALUES (?, ?, ?, ?)",
                                 (self.usuario, "compras à  VISTA", "🧾", "#00ACC1"))
         self.assertEqual(db.garantir_categorias_padrao()["marcadas"], 1)  # marcada mesmo sem superconta à vista
@@ -159,6 +178,7 @@ class TestIdempotencia(BaseE2):
         self.superconta_avista()
         self.legado()
         self.executar("UPDATE f1_supercontas SET categoria_id = ?", (self.cat["Esportes"],))
+        self.executar("DELETE FROM categorias WHERE id = ?", (self.cat[AVISTA],))  # AV02: usuário de antes dela
         primeira = db.garantir_categorias_padrao()
         self.assertEqual(primeira, {"marcadas": 1, "criadas": 1, "supercontas": 2})
         antes, sha = self.tudo(), self.sha()
@@ -217,7 +237,8 @@ class TestIsolamento(BaseE2):
         cat_outro = {c["nome"]: c["id"] for c in db.listar_categorias(outro)}
         self.superconta_avista(outro)
         db.garantir_categorias_padrao()
-        self.assertEqual(set(self.chaves()), {"cartao_credito"})  # o à vista do outro não cria nada aqui
+        # AV02: cada usuário tem as duas, as próprias (o à vista do outro não muda nada aqui).
+        self.assertEqual(self.chaves(), {"cartao_credito": self.cat[CARTAO], "compras_avista": self.cat[AVISTA]})
         self.assertEqual(set(self.chaves(outro)), {"cartao_credito", "compras_avista"})
         self.assertNotEqual(self.chaves()["cartao_credito"], self.chaves(outro)["cartao_credito"])
         self.assertEqual(self.chaves(outro)["cartao_credito"], cat_outro[CARTAO])
@@ -265,7 +286,7 @@ class TestProtecao(BaseE2):
             with self.subTest(nome=nome):
                 with self.assertRaises(db.NomeReservadoError):
                     db.criar_categoria(self.usuario, nome)
-        self.assertEqual(len(db.listar_categorias(self.usuario)), 16)
+        self.assertEqual(len(db.listar_categorias(self.usuario)), 17)  # AV02: 16 do catálogo + "Compras à vista"
         db.criar_categoria(self.usuario, "Cartão de crédito PJ")  # outro nome: permitido
         db.criar_categoria(self.usuario, "Cartao de credito")     # sem acento: outro nome
 
@@ -443,13 +464,15 @@ class TestTelaCategorias(BaseTelas):
     def test_padrao_aparece_com_cadeado_e_sem_botoes(self):
         self.abrir()
         linhas = self.linhas()
-        self.assertEqual(len(linhas), 16)
-        cartao = next(l for l in linhas if CARTAO in self.textos([l]))
-        self.assertEqual([b for b in percorrer(cartao) if isinstance(b, ft.IconButton)], [])
-        cadeado = next(c for c in percorrer(cartao) if isinstance(c, ft.Icon) and c.icon == ft.Icons.LOCK_OUTLINE)
-        self.assertIn("categoria padrão das supercontas", cadeado.semantics_label)
+        self.assertEqual(len(linhas), 17)  # AV02: "Compras à vista" sempre presente
+        padrao = [l for l in linhas if CARTAO in self.textos([l]) or AVISTA in self.textos([l])]
+        self.assertEqual(len(padrao), 2)
+        for linha in padrao:
+            self.assertEqual([b for b in percorrer(linha) if isinstance(b, ft.IconButton)], [])
+            cadeado = next(c for c in percorrer(linha) if isinstance(c, ft.Icon) and c.icon == ft.Icons.LOCK_OUTLINE)
+            self.assertIn("categoria padrão das supercontas", cadeado.semantics_label)
         for linha in linhas:
-            if linha is not cartao:
+            if all(linha is not p for p in padrao):
                 self.assertEqual(len([b for b in percorrer(linha) if isinstance(b, ft.IconButton)]), 3)
 
     def test_criar_com_nome_reservado_mostra_a_mensagem(self):
@@ -463,7 +486,7 @@ class TestTelaCategorias(BaseTelas):
         erro = next(c for c in percorrer(dialogo.content) if isinstance(c, ft.Text) and c.value
                     and "nome de uma categoria padrão" in c.value)
         self.assertIn("Escolha outro nome", erro.value)
-        self.assertEqual(len(db.listar_categorias(self.uid)), 16)
+        self.assertEqual(len(db.listar_categorias(self.uid)), 17)  # AV02: 16 + "Compras à vista"; nada criado
 
     def test_limite_conta_so_as_personalizaveis(self):
         for indice in range(14):  # 15 do catálogo + 14 = 29 personalizáveis (30 com a "Cartão de crédito")
@@ -474,7 +497,8 @@ class TestTelaCategorias(BaseTelas):
         self.assertEqual(dialogo.title.value, "Nova categoria")  # antes da E2: "Limite atingido"
         # Ressalva 1 resolvida: a 30ª personalizável ainda tem cor livre na paleta e é gravada pela tela.
         paleta = [c for c in percorrer(dialogo.content) if isinstance(c, ft.Container) and c.width == 28]
-        self.assertEqual(len(paleta), 2)  # 32 cores - 29 personalizáveis - "Cartão de crédito"
+        # AV02: 32 cores - 29 personalizáveis - "Cartão de crédito" - "Compras à vista" = 1 livre para a 30ª.
+        self.assertEqual(len(paleta), 1)
         [c for c in percorrer(dialogo.content) if isinstance(c, ft.TextField)][0].value = "Trigésima"
         next(b for b in dialogo.actions if getattr(b, "content", None) == "Salvar").on_click(None)
         self.assertEqual(db.contar_categorias_personalizaveis(self.uid), 30)
@@ -500,8 +524,13 @@ class TestSeletoresEFormularios(TesteF1Interface):
         self.clicar(pagina, next(c for c in self.todos(pagina) if getattr(c, "data", None) == "nova_conta"))
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
         self.clicar(pagina, self.por_data(pagina, "modalidade_credito"))  # F1 À Vista, E5: na Nova superconta, À vista vem escolhida
-        rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
-        self.assertNotIn("Categoria", rotulos)
+        # AV03 (27/11/2026): a Categoria aparece, mas como campo fixo (somente leitura, com cadeado) -- nunca
+        # como seletor.
+        self.assertNotIn("Categoria", {c.label for c in self.todos(pagina) if isinstance(c, ft.Dropdown)})
+        fixa = self.campo(pagina, "Categoria")
+        self.assertIsInstance(fixa, ft.TextField)
+        self.assertTrue(fixa.read_only)
+        self.assertEqual(fixa.value, CARTAO)
         self.assertIsNone(self.por_data(pagina, "categoria_superconta"))
         self.campo(pagina, "Nome da superconta").value = "Cartão Inter"
         self.campo(pagina, "Valor total da fatura").value = "500,00"

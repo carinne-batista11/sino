@@ -38,6 +38,8 @@ CATALOGO = [
 ]
 CATALOGO_ANTERIOR = ["Casa", "Automóvel", "Lazer", "Faculdade", "Academia", "Saúde", "Cartão de crédito",
                      "Beleza", "Streaming", "Creche", "Outro"]
+# F1 À Vista, AV02 (27/11/2026): criada no cadastro junto com o catálogo.
+COMPRAS_A_VISTA = ('Compras à vista', '\U0001F4B5', '#1976D2')
 
 
 class TestCatalogo(unittest.TestCase):
@@ -90,9 +92,10 @@ class TestUsuariosNovos(TesteComBancoTemporario):
     def test_inicializar_cria_as_16_com_icone_e_cor(self):
         ids = db.inicializar_categorias_padrao(self.uid)
         self.assertEqual(len(ids), 16)
-        self.assertEqual(self.categorias(), CATALOGO)
+        # F1 À Vista, AV02 (27/11/2026): o catálogo de 16 + a "Compras à vista", padrão das supercontas.
+        self.assertEqual(self.categorias(), CATALOGO + [COMPRAS_A_VISTA])
         self.assertEqual(db.inicializar_categorias_padrao(self.uid), [])   # idempotente
-        self.assertEqual(len(self.categorias()), 16)
+        self.assertEqual(len(self.categorias()), 17)
 
     def test_cadastro_confirmado_cria_as_16(self):
         # Mesmo caminho do cadastro real (_inserir_categorias_padrao na transação do cadastro).
@@ -106,7 +109,7 @@ class TestUsuariosNovos(TesteComBancoTemporario):
             conexao.commit()
         finally:
             conexao.close()
-        self.assertEqual(self.categorias(outro), CATALOGO)
+        self.assertEqual(self.categorias(outro), CATALOGO + [COMPRAS_A_VISTA])  # AV02 (27/11/2026)
 
     def test_usuario_com_o_catalogo_antigo_nao_e_alterado(self):
         # A lista nova não mexe em quem já tem categorias.
@@ -164,9 +167,11 @@ class TestPersonalizadasELimite(TesteComBancoTemporario):
         for i in range(15):
             db.criar_categoria(self.uid, f"Minha {i}")
         categorias = db.listar_categorias(self.uid)
-        self.assertEqual(len(categorias), 31)
+        # AV02 (27/11/2026): + "Compras à vista" (padrão, fora do limite): 30 personalizáveis + 2 padrão = 32,
+        # todas com cores distintas da paleta de 32.
+        self.assertEqual(len(categorias), 32)
         self.assertEqual(db.contar_categorias_personalizaveis(self.uid), 30)
-        self.assertEqual(len({c["cor"] for c in categorias}), 31)    # cor automática nunca repete
+        self.assertEqual(len({c["cor"] for c in categorias}), 32)    # cor automática nunca repete
         with self.assertRaises(ValueError) as recusa:
             db.criar_categoria(self.uid, "Uma a mais")
         self.assertIn("limite de 30 categorias", str(recusa.exception))  # pelo limite, não por falta de cor
@@ -174,7 +179,9 @@ class TestPersonalizadasELimite(TesteComBancoTemporario):
     def test_cor_automatica_e_a_primeira_livre_da_paleta(self):
         nova = db.criar_categoria(self.uid, "Viagens")
         cor = next(c["cor"] for c in db.listar_categorias(self.uid) if c["id"] == nova)
-        self.assertEqual(cor, "#1976D2")   # #64B5F6 (Estudos) já está em uso
+        # #64B5F6 (Estudos) já está em uso; AV02 (27/11/2026): #1976D2 também ("Compras à vista", criada no
+        # cadastro) -- a primeira livre passa a ser a seguinte da paleta.
+        self.assertEqual(cor, "#0277BD")
 
     def test_cor_de_predefinida_e_recusada_e_edicao_funciona(self):
         with self.assertRaises(ValueError):

@@ -71,9 +71,11 @@ class TestCategorias(TesteComBancoTemporario):
         ids = db.inicializar_categorias_padrao(self.usuario_id)
         self.assertEqual(len(ids), 16)
         categorias = db.listar_categorias(self.usuario_id)
-        self.assertEqual({c["nome"] for c in categorias}, {nome for nome, _ in db.CATEGORIAS_PRE_CRIADAS})
+        # F1 À Vista, AV02 (27/11/2026): + "Compras à vista", padrão das supercontas, criada no cadastro.
+        self.assertEqual({c["nome"] for c in categorias},
+                         {nome for nome, _ in db.CATEGORIAS_PRE_CRIADAS} | {"Compras à vista"})
         cores = [c["cor"] for c in categorias]
-        self.assertEqual(len(set(cores)), 16)
+        self.assertEqual(len(set(cores)), 17)
         self.assertTrue(set(cores) <= set(db.PALETA_CORES_CATEGORIAS))
         self.assertEqual(db.inicializar_categorias_padrao(self.usuario_id), [])
 

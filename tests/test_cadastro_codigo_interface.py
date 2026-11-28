@@ -76,7 +76,8 @@ class TestCadastroComCodigo(BaseCadastro):
         self.assertIn("Bem-vindo de volta", self.textos_visiveis(pagina))
         usuario_id, email, verificado = self.usuario()
         self.assertEqual((email, verificado), ("Carla@Sino.com", 1))
-        self.assertEqual(len(db.listar_categorias(usuario_id)), len(db.CATEGORIAS_PRE_CRIADAS))
+        # F1 À Vista, AV02 (27/11/2026): o catálogo + a "Compras à vista" criada no cadastro.
+        self.assertEqual(len(db.listar_categorias(usuario_id)), len(db.CATEGORIAS_PRE_CRIADAS) + 1)
         self.assertEqual(self.autorizacoes_usadas(), 1)
         self.assertIsNotNone(db.verificar_login("carla@sino.com", SENHA))
         self.assertEqual(sessao.usuario, {"id": None, "nome": None})

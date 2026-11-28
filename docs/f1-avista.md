@@ -294,3 +294,51 @@ encerramento; "teste D4" passa a aparecer como "Sem compras" nos meses sem fatur
   (`provas/e6_20261126/conferencia_ficticio_final.json`). SHA `9250228d…` (o mesmo da E2: E3–E5 não exigiram
   alteração de dados).
 - **Pontos de recuperação:** E0, E1, E2, paleta, E3, E4 e o final — todos com SHA256SUMS conferido.
+
+## 10. Ajustes da conferência manual — AV01 a AV05 (27/11/2026)
+
+Autorizados pela autora em 27/11/2026, só no ambiente isolado, depois da conferência visual e funcional do
+protótipo. Base: `f1-avista-final` (`dae495d`). Checkpoint de partida: `recuperacao/checkpoint_pre_av_20261127/`
+(bundle + banco fictício com os dados da conferência, SHA `168c6e74…`).
+
+| # | Ajuste | Implementação |
+|---|---|---|
+| AV01 | Nome, Mês e Ano alinhados na criação à vista | O rótulo "Competência inicial", que descia Mês e Ano, passou para os campos ("Mês inicial", "Ano inicial", com a dica "Competência inicial da superconta"). Grade 6 : 3 : 3 a partir de 768 px; abaixo, Nome na linha toda e Mês : Ano 7 : 5; abaixo de 420 px, Mês e Ano empilhados (decisão da E6 mantida), também ao redimensionar. Mesmo estilo e altura dos campos. |
+| AV02 | Categorias padrão permanentes e ordem fixa | `_garantir_categorias_padrao_no_cursor` cria/marca as duas sempre (antes: "Compras à vista" só com superconta à vista). Cadastro: as 16 do catálogo + "Compras à vista". Usuários existentes: a rotina de inicialização cria a que falta (idempotente; sem nada a fazer, não grava). Reaproveitamento, proteções, nomes reservados, limite de 30 personalizáveis, paleta de 32 e cores distintas: sem mudança. Tela Categorias: `db.ordenar_categorias_da_tela` — "Cartão de crédito", "Compras à vista" e as demais em ordem alfabética. |
+| AV03 | Categoria automática visível na criação | `f1_campo_categoria_fixa`: campo somente leitura no padrão dos demais (nome, ícone da categoria, cadeado, dica), sem seletor. À vista: linha própria depois de Nome/Mês/Ano. Em crédito: ao lado do Detalhamento (a posição de antes da E2). Troca ao alternar a modalidade. |
+| AV04 | Toque na compra à vista abre a edição | A linha da compra recebe o mesmo `on_click` da lista em crédito (Editar compra, que também mostra a descrição). Lápis mantido; lixeira independente (o toque nos botões não chega à linha — conferido com cliques reais). |
+| AV05 | Edição da Superconta À Vista no padrão do crédito | `f1_editar_informacoes_gerais` (substitui `f1_editar_superconta_avista`): Nome e Descrição na largura toda com contador e lápis; Categoria fixa (cadeado) ao lado de Compras relacionadas (resumo + seta para gerenciar); "Resumo da competência" no painel verde-claro (quantidade e total, com a nota que antes ficava no aviso amarelo); rodapé Cancelar, Gerenciar compras, Salvar alterações — cinza e desabilitado até haver alteração válida, como no crédito; "Alteração salva" ao salvar. Sem vencimento, total manual, saldo, parcelas, recorrência, não detalhadas ou pagamentos. A edição em crédito também ganhou a Categoria fixa. |
+| E3-3 | Editar no mês vazio em crédito (revista) | Os Detalhes do mês sem fatura passam a ter Editar, que abre a mesma tela de informações gerais (só nome e descrição). `editar_superconta` sem total e vencimento: nenhuma fatura é criada, nenhum valor, vencimento, status ou pagamento muda (o nome das faturas já existentes acompanha o da superconta, como sempre). |
+
+### Decisões complementares (para validação da autora)
+
+| # | Questão | Adotada | Motivo e impacto |
+|---|---|---|---|
+| AV-1 | Onde fica a informação "Competência inicial" | Nos rótulos ("Mês inicial", "Ano inicial") e na dica dos campos. | Era o rótulo de cima que desalinhava a linha. Os testes passaram a procurar os novos rótulos. |
+| AV-2 | Ordem "alfabética" da tela Categorias | Sem distinguir maiúsculas nem acentos ("Água" junto de "Animais"). | O `ORDER BY nome` do banco é binário (acentuadas e minúsculas iam para o fim). Só a tela Categorias usa a nova ordem; seletores e gráficos ficam como estavam. |
+| AV-3 | Posição da Categoria na criação | À vista: linha própria (largura toda); crédito: ao lado do Detalhamento. | Sem meia coluna vazia; em crédito é o lugar que a categoria ocupava antes da E2. |
+| AV-4 | Acesso às compras na edição | Campo "Compras relacionadas" (como o "Detalhamento da fatura" do crédito) com seta, e "Gerenciar compras" no rodapé. | Mesmo padrão do crédito; os dois levam aos Detalhes, onde as compras são geridas. |
+| AV-5 | Depois de salvar a edição à vista | Diálogo "Alteração salva" (como no crédito) e volta aos Detalhes. | Antes, voltava direto. Consistência entre as modalidades. |
+| AV-6 | Ícone da categoria no campo fixo | O avatar da categoria (o mesmo de Início/Detalhes), 26 px, no lugar do ícone do campo. | "Nome e ícone da categoria" com a identidade visual já usada no Sino. |
+
+### Contradições encontradas e soluções
+
+1. **AV02 × E2/D03** ("criação só quando falta e uma superconta da modalidade precisa"): substituída
+   expressamente pela autora. Testes da regra antiga atualizados para a nova (lista no relatório), sem remover
+   nenhuma verificação; o teste de cores da 30ª personalizável passou de 2 para 1 cor livre (32 − 29 − 2).
+2. **AV05/E3-3 × E3-3 original** (sem Editar no mês vazio de crédito): revista conforme o pedido; a edição do
+   mês vazio só grava nome e descrição.
+3. **Nota "Nome e descrição valem para todas as faturas"**: na À Vista diz "todas as competências" (não há fatura).
+
+### Verificação delegada — Superconta em Crédito (6.1 a 6.3)
+
+- 6.1 formulário de criação em crédito: campos, alternância, categoria automática, botões e regras de criação
+  conferidos (testes e capturas `av03_*`).
+- 6.2 competência vazia: superconta de teste num banco DESCARTÁVEL (`provas/av_20261127/bancos/`), com parcelada 2x
+  e mensal até dez/2026: jan/2027 e fev/2027 vazios (R$ 0,00, "Sem compras", sem compras herdadas, sem vencimento,
+  saldo, atraso ou pagamento; fora de "em atraso"), compra adicionada em jan/2027 cria só a fatura de jan (nov e
+  dez intactos), fevereiro continua vazio; exclusão do mês vazio com o diálogo de "0 faturas e 0 lançamentos";
+  pagamento em mês vazio recusado (teste). Capturas `s62_*`.
+- 6.3: ver E3-3 acima (capturas `e33_*`).
+
+Testes: `tests/test_f1_avista_av_ajustes.py` (32). Capturas: `provas/av_20261127/CAPTURAS.md`.

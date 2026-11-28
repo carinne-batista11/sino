@@ -8327,7 +8327,8 @@ def main(page: ft.Page):
 
         def atualizar_lista():
             lista.controls.clear()
-            categorias = database.listar_categorias(usuario_atual["id"])
+            # AV02 (27/11/2026): "Cartão de crédito", "Compras à vista" e as demais em ordem alfabética.
+            categorias = database.ordenar_categorias_da_tela(database.listar_categorias(usuario_atual["id"]))
 
             if not categorias:
                 lista.controls.append(
@@ -9330,6 +9331,32 @@ def main(page: ft.Page):
             estilo["prefix_icon"] = ft.Icon(icone, size=20, color=cores.texto_secundario)
         return estilo
 
+    F1_DICA_CATEGORIA_FIXA = ("Categoria atribuída automaticamente à superconta, conforme a modalidade. "
+                              "Não pode ser alterada.")
+
+    def f1_campo_categoria_fixa(modalidade, data="f1_categoria_fixa"):
+        """AV03/AV05 (27/11/2026): a categoria automática da superconta, visível antes de salvar e na edição,
+        no padrão dos demais campos (borda, raio, texto 15): nome e ícone da categoria, somente leitura, com
+        um cadeado -- sem seletor. Crédito: "Cartão de crédito"; À vista: "Compras à vista"."""
+        categoria = database.categoria_padrao_da_modalidade(usuario_atual["id"], modalidade)
+        if categoria is None:  # banco antes da rotina das categorias padrão: só o nome e o ícone do catálogo
+            nome, icone, cor = database.CATEGORIAS_PADRAO[database.CATEGORIA_DA_MODALIDADE[modalidade]]
+            categoria = {"nome": nome, "icone": icone, "cor": cor}
+        estilo = f1_estilo()
+        # O avatar centrado numa caixa do tamanho do ícone dos outros campos (sem esticar), e o texto começa na
+        # mesma coluna do texto dos demais campos.
+        estilo["prefix_icon"] = ft.Container(width=44, height=44, alignment=ft.Alignment.CENTER,
+                                             data=f"{data}_icone", content=avatar_categoria(categoria, 26))
+        return ft.TextField(
+            label="Categoria", value=categoria["nome"], read_only=True, can_request_focus=False,
+            color=cores.texto_principal, data=data, tooltip=F1_DICA_CATEGORIA_FIXA,
+            suffix_icon=ft.Container(
+                padding=ft.Padding(0, 0, 12, 0), tooltip=F1_DICA_CATEGORIA_FIXA, data=f"{data}_cadeado",
+                content=icone_com_nome(ft.Icons.LOCK_OUTLINE,
+                                       f"Categoria {categoria['nome']}: atribuída automaticamente, não pode ser "
+                                       "alterada", cores.texto_secundario, 20)),
+            **estilo)
+
     def f1_cabecalho(titulo, ao_voltar):
         return ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
             ft.IconButton(icon=icone_com_nome(ft.Icons.ARROW_BACK, "Voltar", cores.texto_principal, 20),
@@ -10194,7 +10221,12 @@ def main(page: ft.Page):
                             wrap=True, spacing=8, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             controls=[data_txt, f1_chip_forma(l["forma_pagamento"]), chip_categoria(l)])),
                         acoes(l)])])
+            # AV04 (27/11/2026): o toque na linha abre a edição da compra (que também serve para consultar
+            # os detalhes, inclusive a descrição), como na lista da superconta em crédito; o lápis continua
+            # como alternativa e a lixeira segue independente (o toque nos botões não chega à linha).
             linhas.append(ft.Container(data=f"f1_compra_{l['id']}", padding=ft.Padding(4, 8, 4, 8),
+                                       on_click=lambda e, i=l["id"]: f1_formulario_compra_avista(
+                                           superconta_id, competencia, mes_inicio, conta_id=i),
                                        border=ft.Border(top=ft.BorderSide(1, cores.divisor)), content=conteudo))
         if not compras:
             linhas.append(ft.Container(padding=ft.Padding(4, 10, 4, 4), content=ft.Text(
@@ -10229,7 +10261,7 @@ def main(page: ft.Page):
         botoes = ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=16, controls=[
             ft.Button(content="Editar", icon=ft.Icons.EDIT_OUTLINED, width=140, bgcolor=cores.acao_primaria,
                       color=cores.texto_sobre_acao, data="f1_editar_superconta",
-                      on_click=lambda e: f1_editar_superconta_avista(superconta_id, competencia, mes_inicio)),
+                      on_click=lambda e: f1_editar_informacoes_gerais(superconta_id, competencia, mes_inicio)),
             ft.Button(content="Excluir", icon=ft.Icons.DELETE_OUTLINE, width=140, bgcolor=cores.acao_destrutiva,
                       color=cores.texto_sobre_acao, data="f1_excluir_superconta",
                       on_click=lambda e: f1_excluir_superconta(superconta_id, competencia, sc["nome"], mes_inicio)),
@@ -10372,28 +10404,88 @@ def main(page: ft.Page):
                                                "f1_cabecalho_compra_avista"),
                               [grade], rodape, "f1_compra_avista")
 
-    def f1_editar_superconta_avista(superconta_id, competencia, mes_inicio=None):
-        """Editar superconta à vista: só nome e descrição (sem total, vencimento ou categoria)."""
+    def f1_editar_informacoes_gerais(superconta_id, competencia, mes_inicio=None, ao_voltar=None):
+        """Editar superconta só com as informações gerais (nome e descrição), no padrão da edição em crédito
+        (campos na largura toda, contador e lápis, categoria fixa com cadeado, acesso às compras, resumo no
+        painel verde-claro, "Salvar alterações" só com alteração válida):
+          * AV05 (27/11/2026): a edição da Superconta À Vista -- sem vencimento, total manual, saldo devedor,
+            parcelamento, recorrência, compras não detalhadas ou pagamentos;
+          * E3-3 revista (27/11/2026): a superconta em crédito numa competência sem fatura -- a agrupadora é
+            permanente, então nome e descrição se editam também no mês vazio. Só a superconta muda (nome e
+            descrição valem para todas as competências): nenhuma fatura, valor ou vencimento é criado ou
+            alterado."""
         page.overlay.clear()
         page.padding = 0
         mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
         sc = supercontas.obter_superconta(superconta_id)
+        f = supercontas.obter_fatura(superconta_id, competencia)
+        avista = sc["modalidade"] == "avista"
+        compras = [l for l in f["lancamentos"] if not l["nao_detalhado"]] if f["existe"] else []
+        total = f["total"] if f["existe"] else 0.0
+        mes = f1_nome_competencia(competencia).lower()
+
+        def detalhes():
+            mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
 
         def voltar():
-            mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
+            (ao_voltar or detalhes)()
+
+        def botao_lapis(nome, ao_clicar):
+            return ft.IconButton(icon=icone_com_nome(ft.Icons.EDIT_OUTLINED, nome, cores.texto_secundario, 20),
+                                 icon_size=20, icon_color=cores.texto_secundario, tooltip=nome, on_click=ao_clicar)
+
+        def focar(campo):
+            async def ao_clicar(e):
+                await campo.focus()
+            return ao_clicar
 
         campo_nome = ft.TextField(label="Nome da superconta", value=sc["nome"], color=cores.texto_principal,
                                   data="f1_nome_edicao_superconta", **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
-        campo_descricao = ft.TextField(label="Descrição (opcional)", value=sc["descricao"] or "",
+        descricao_original = sc["descricao"]
+        campo_descricao = ft.TextField(label="Descrição (opcional)", value=descricao_original or "",
                                        hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres", multiline=True,
                                        min_lines=2, max_lines=8, color=cores.texto_principal,
                                        data="f1_descricao_edicao_superconta", **f1_estilo(ft.Icons.NOTES))
-        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_superconta")
-        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO,
-                               "f1_contador_descricao_superconta")
+        campo_categoria = f1_campo_categoria_fixa(sc["modalidade"], "f1_categoria_edicao_superconta")
+        quantidade = len(compras)
+        texto_quantidade = f"{quantidade} {'compra' if quantidade == 1 else 'compras'}"
+        campo_compras = ft.TextField(
+            label="Compras relacionadas", read_only=True, can_request_focus=False, multiline=True, min_lines=1,
+            max_lines=3, color=cores.texto_principal, data="f1_compras_edicao_superconta",
+            value=(resumo_sem_quebra(texto_quantidade, f"Total: {formatar_moeda(total)}", separador="  •  ")
+                   if compras else f"Nenhuma compra em {mes}"),
+            suffix_icon=ft.IconButton(
+                icon=icone_com_nome(ft.Icons.CHEVRON_RIGHT, "Gerenciar compras", cores.acao_primaria, 24),
+                icon_size=24, icon_color=cores.acao_primaria, tooltip="Gerenciar compras",
+                data="f1_gerenciar_compras_campo", on_click=lambda e: detalhes()),
+            on_click=lambda e: detalhes(), **f1_estilo(ft.Icons.LAYERS_OUTLINED))
+        nota = ft.Text(
+            "Na superconta à vista, o total do mês é sempre a soma das compras, já pagas. Nome e descrição valem "
+            "para todas as competências." if avista else
+            f"Sem compras em {mes}: não há fatura, vencimento nem pagamento neste mês. Nome e descrição valem "
+            "para todas as faturas.", size=12, color=cores.texto_secundario, data="f1_nota_resumo_edicao")
+        resumo = f1_faixa_de_valores([
+            (ft.Icons.FORMAT_LIST_BULLETED, "Quantidade de compras", str(quantidade)),
+            (ft.Icons.SHOPPING_CART_OUTLINED, "Total das compras", formatar_moeda(total)) if avista else
+            (ft.Icons.PAYMENTS_OUTLINED, "Valor total da fatura", formatar_moeda(total)),
+        ], data="f1_resumo_edicao_superconta",
+            titulo=f1_titulo_com_mes("Resumo da competência", competencia, "f1_titulo_resumo_edicao"))
+        resumo.content.controls.append(nota)
         erro = ft.Text("", color=cores.texto_erro, size=12)
 
+        def ha_alteracao():
+            # Mesma lógica da edição em crédito: só nome e descrição contam; voltar ao original desabilita.
+            return ((campo_nome.value or "").strip() != sc["nome"]
+                    or limites.normalizar_descricao(campo_descricao.value)
+                    != limites.normalizar_descricao(descricao_original))
+
+        def atualizar(e=None):
+            f1_habilitar(botao_salvar, ha_alteracao())
+            page.update()
+
         def salvar():
+            if not ha_alteracao():  # nada a gravar (o botão já fica desabilitado)
+                return
             nome = (campo_nome.value or "").strip()
             descricao = limites.normalizar_descricao(campo_descricao.value)
             erro.value = ("Digite um nome para a superconta." if not nome else
@@ -10405,20 +10497,41 @@ def main(page: ft.Page):
             try:
                 supercontas.editar_superconta(superconta_id, competencia, nome, descricao=descricao)
             except (supercontas.SupercontaError, limites.LimiteDeCaracteresError) as recusa:
-                erro.value = str(recusa)
+                erro.value = f1_mensagem_de_recusa(recusa)
                 page.update()
                 return
-            voltar()
+            hoje = date.today()
+            mensagem = montar_mensagem_alteracao(sc["nome"], nome, total, total, hoje, hoje,
+                                                 descricao_antiga=descricao_original, descricao_nova=descricao) or ""
+            f1_dialogo_alteracao_salva([frase for frase in (
+                mensagem, "Nome e descrição valem para todas as competências." if avista else
+                "Nome e descrição valem para todas as faturas.") if frase], detalhes)
 
-        nota = f1_aviso("Na superconta à vista, o total do mês é sempre a soma das compras, já pagas; a categoria é "
-                        "Compras à vista.", data="f1_nota_editar_avista")
+        ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_superconta",
+                               ao_mudar=atualizar,
+                               extras=[botao_lapis("Editar nome da superconta", focar(campo_nome))])
+        ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO,
+                               "f1_contador_descricao_superconta", ao_mudar=atualizar,
+                               extras=[botao_lapis("Editar descrição", focar(campo_descricao))])
+        botao_salvar = f1_botao_principal("Salvar alterações", ft.Icons.SAVE_OUTLINED, salvar,
+                                          {"xs": 12, "sm": 4, "md": 3}, data="f1_salvar_superconta")
         rodape = f1_rodape(erro, [
-            f1_botao_cancelar(voltar, {"xs": 5, "sm": 4, "md": 3}),
-            f1_botao_principal("Salvar alterações", ft.Icons.SAVE_OUTLINED, salvar, {"xs": 7, "sm": 6, "md": 4},
-                               data="f1_salvar_superconta"),
+            f1_botao_cancelar(voltar, {"xs": 6, "sm": 3, "md": 2}),
+            f1_botao_contorno("Gerenciar compras", ft.Icons.LAYERS_OUTLINED, detalhes, {"xs": 6, "sm": 5, "md": 3},
+                              data="f1_gerenciar_compras"),
+            botao_salvar,
         ], "f1_rodape_editar_superconta")
         f1_mostrar_formulario(f1_cabecalho("Editar superconta", voltar), [
-            ft.Column(spacing=12, controls=[campo_nome, campo_descricao, nota])], rodape, "f1_editar_superconta")
+            ft.ResponsiveRow(data="f1_grade_editar_superconta", spacing=12, run_spacing=12,
+                             vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+                ft.Container(col=12, content=campo_nome),
+                ft.Container(col={"xs": 12, "md": 6}, content=campo_categoria),
+                ft.Container(col={"xs": 12, "md": 6}, content=campo_compras),
+                ft.Container(col=12, content=campo_descricao),
+                ft.Container(col=12, content=resumo),
+            ]),
+        ], rodape, "f1_editar_superconta")
+        atualizar()
 
     def f1_excluir_compra_avista(lancamento, ao_concluir):
         """D07: exclusão definitiva da compra à vista; o total do mês é recalculado, sem estorno."""
@@ -10450,7 +10563,8 @@ def main(page: ft.Page):
     def f1_mostrar_mes_sem_compras(sc, f, competencia, mes_inicio, categorias, categoria, largo, topo,
                                    adicionar_compra):
         """E3 (D02/D08): competência do período sem fatura -- R$ 0,00, "Sem compras", sem vencimento e sem
-        pagamentos, com "Adicionar compra" e a exclusão. Numa competência excluída ("Somente este mês"), o
+        pagamentos, com "Adicionar compra", Editar (só nome e descrição; E3-3 revista em 27/11) e a exclusão.
+        Numa competência excluída ("Somente este mês"), o
         mesmo cartão e o aviso de que a superconta não aparece em Início nesse mês até um novo registro (D09)."""
         mes = f1_nome_competencia(competencia).lower()
         excluida = supercontas.situacao_da_competencia(sc["id"], competencia) == "excluida"
@@ -10497,7 +10611,11 @@ def main(page: ft.Page):
                 ft.OutlinedButton(content="Adicionar compra", icon=ft.Icons.ADD, data="f1_adicionar_compra",
                                   on_click=lambda e: adicionar_compra(),
                                   style=ft.ButtonStyle(color=cores.acao_primaria))]))
+        # E3-3 revista (27/11/2026): Editar também no mês vazio -- só nome e descrição, sem criar fatura.
         botoes = ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=16, controls=[
+            ft.Button(content="Editar", icon=ft.Icons.EDIT_OUTLINED, width=140, bgcolor=cores.acao_primaria,
+                      color=cores.texto_sobre_acao, data="f1_editar_superconta",
+                      on_click=lambda e: f1_editar_informacoes_gerais(sc["id"], competencia, mes_inicio)),
             ft.Button(content="Excluir", icon=ft.Icons.DELETE_OUTLINE, width=140, bgcolor=cores.acao_destrutiva,
                       color=cores.texto_sobre_acao, data="f1_excluir_superconta",
                       on_click=lambda e: f1_excluir_superconta(sc["id"], competencia, sc["nome"], mes_inicio))])
@@ -11288,12 +11406,10 @@ def main(page: ft.Page):
         page.padding = 0
         mes_inicio = mes_inicio or tuple(map(int, competencia.split("-")))
         sc = supercontas.obter_superconta(superconta_id)
-        if sc["modalidade"] == "avista":  # E5: só nome e descrição
-            f1_editar_superconta_avista(superconta_id, competencia, mes_inicio)
-            return
         f = supercontas.obter_fatura(superconta_id, competencia)
-        if not f["existe"]:
-            mostrar_detalhes_superconta(superconta_id, competencia, mes_inicio)
+        # AV05: à vista, só nome e descrição; E3-3 revista: crédito num mês sem fatura também (nada é criado).
+        if sc["modalidade"] == "avista" or not f["existe"]:
+            f1_editar_informacoes_gerais(superconta_id, competencia, mes_inicio, ao_voltar)
             return
         situacao = supercontas.situacao_da_fatura(superconta_id, competencia)
 
@@ -11485,7 +11601,10 @@ def main(page: ft.Page):
                 ft.Container(col=12, content=campo_nome),
                 ft.Container(col={"xs": 12, "md": 6}, content=campo_valor),
                 ft.Container(col={"xs": 12, "md": 6}, content=campo_data),
-                ft.Container(col=12, content=campo_detalhamento),
+                # AV05: a categoria automática, somente leitura e com cadeado, ao lado do Detalhamento.
+                ft.Container(col={"xs": 12, "md": 6},
+                             content=f1_campo_categoria_fixa("credito", "f1_categoria_edicao_superconta")),
+                ft.Container(col={"xs": 12, "md": 6}, content=campo_detalhamento),
                 ft.Container(col=12, content=campo_descricao),
                 ft.Container(col=12, content=resumo),
             ]),
@@ -12937,9 +13056,16 @@ def main(page: ft.Page):
             options=[ft.dropdown.Option(key=str(a), text=str(a)) for a in range(ano_inicial - 5, ano_inicial + 6)],
             border_radius=RAIO_EDICAO, border_width=1, focused_border_width=2, text_size=15,
             data="ano_competencia_inicial", **estilo_lista())
-        competencia_inicial_av = ft.Column(spacing=6, data="competencia_inicial_avista", controls=[
-            texto("Competência inicial", 13, cor=cores.texto_secundario),
-            ft.Row(spacing=10, controls=[campo_mes_av, campo_ano_av])])
+        # AV01 (27/11/2026): Nome, Mês e Ano na mesma linha e na mesma altura -- o rótulo "Competência
+        # inicial", que ficava em cima de Mês e Ano e os descia, passa para os próprios campos.
+        campo_mes_av.label, campo_ano_av.label = "Mês inicial", "Ano inicial"
+        campo_mes_av.expand = campo_ano_av.expand = True
+        campo_mes_av.tooltip = campo_ano_av.tooltip = "Competência inicial da superconta"
+        celula_mes_av = ft.Container(data="competencia_inicial_avista", content=ft.Row(controls=[campo_mes_av]))
+        celula_ano_av = ft.Container(data="ano_inicial_avista", content=ft.Row(controls=[campo_ano_av]))
+        # AV03 (27/11/2026): a categoria automática de cada modalidade, visível antes de salvar.
+        categoria_fixa_av = f1_campo_categoria_fixa("avista", "categoria_fixa_avista")
+        categoria_fixa_credito = f1_campo_categoria_fixa("credito", "categoria_fixa_credito")
         faixa_avista = faixa(ft.Icons.INFO_OUTLINE, "Superconta à vista",
                              "Agrupe compras já pagas, como Débito, Pix ou Dinheiro. A categoria Compras à vista é "
                              "atribuída automaticamente.")
@@ -13071,23 +13197,25 @@ def main(page: ft.Page):
                     color=cores.acao_primaria if ativo else cores.texto_secundario,
                     semantics_label="Selecionado" if ativo else "Não selecionado")
             if superconta and modalidade_sc["valor"] == "avista":
-                # Janela estreita: Mês e Ano um sobre o outro (lado a lado, "Novembro" não cabe a 320 px).
-                if (page.width if isinstance(page.width, (int, float)) else 1000) < 420:
-                    competencia_inicial_av.controls[1] = ft.Column(spacing=10, controls=[
-                        ft.Row(controls=[campo_mes_av]), ft.Row(controls=[campo_ano_av])])
-                else:
-                    competencia_inicial_av.controls[1] = ft.Row(spacing=10, controls=[campo_mes_av, campo_ano_av])
+                # AV01: Nome | Mês | Ano numa linha (6 : 3 : 3) a partir de 768 px; abaixo, Nome na linha toda
+                # e Mês | Ano (7 : 5) embaixo; na janela estreita (< 420 px), Mês e Ano um sobre o outro
+                # ("Novembro" inteiro a 320 px, como na E6).
+                estreita = (page.width if isinstance(page.width, (int, float)) else 1000) < 420
+                celula_mes_av.col = {"xs": 12} if estreita else {"xs": 7, "md": 3}
+                celula_ano_av.col = {"xs": 12} if estreita else {"xs": 5, "md": 3}
                 grade.controls = [
-                    celula(faixa_avista), celula(campo_nome_sc, meia_sc), celula(competencia_inicial_av, meia_sc),
-                    celula(campo_descricao_sc),
+                    celula(faixa_avista), celula(campo_nome_sc, meia_sc), celula_mes_av, celula_ano_av,
+                    celula(categoria_fixa_av), celula(campo_descricao_sc),
                 ]
                 linha_botoes.controls = [botao_cancelar_sc, botao_salvar_e_adicionar, botao_salvar_sc]
                 return
             if superconta:
+                # AV03: a Categoria volta ao lado do Detalhamento (a linha que era dos dois antes da E2), agora
+                # como campo fixo, sem seletor.
                 grade.controls = [
                     celula(faixa_superconta), celula(campo_nome_sc),
                     celula(campo_valor_sc, meia_sc), celula(campo_data_sc, meia_sc),
-                    celula(campo_detalhamento),
+                    celula(categoria_fixa_credito, meia_sc), celula(campo_detalhamento, meia_sc),
                     celula(campo_descricao_sc), celula(nota_superconta),
                 ]
                 linha_botoes.controls = [botao_cancelar_sc, botao_salvar_e_adicionar, botao_salvar_sc]
@@ -13263,7 +13391,9 @@ def main(page: ft.Page):
             )),
         ])
         def forma_da_tela():
-            return tipos_da_conta_empilhados(page.width), disposicao_tipo_de_valor(page.width)
+            # AV01: a Nova superconta à vista também muda de forma abaixo de 420 px (Mês e Ano empilhados).
+            largura = page.width if isinstance(page.width, (int, float)) else 1000
+            return tipos_da_conta_empilhados(page.width), disposicao_tipo_de_valor(page.width), largura < 420
 
         forma_dos_tipos = {"valor": forma_da_tela()}
 

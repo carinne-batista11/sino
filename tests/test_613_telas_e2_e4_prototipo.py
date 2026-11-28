@@ -300,11 +300,12 @@ class TestCategorias(BaseTelas):
     def test_dezesseis_linhas_com_os_tres_botoes_e_nomes(self):
         self.abrir()
         linhas = [c for c in self.controles(ft.Container) if c.data == "linha_categoria"]
-        self.assertEqual(len(linhas), 16)
+        self.assertEqual(len(linhas), 17)  # F1 À Vista, AV02 (27/11/2026): + "Compras à vista"
         for linha in linhas:
             nome = next(t.value for t in percorrer(linha) if isinstance(t, ft.Text) and t.size == 16)
             botoes = [b for b in percorrer(linha) if isinstance(b, ft.IconButton)]
-            if nome == "Cartão de crédito":  # F1 À Vista, E2 (D03): categoria padrão, só o cadeado
+            # F1 À Vista, E2 (D03): categorias padrão, só o cadeado; AV02 (27/11/2026): as duas, sempre.
+            if nome in ("Cartão de crédito", "Compras à vista"):
                 self.assertEqual(botoes, [])
                 continue
             self.assertEqual([self.nome_acessivel(b) for b in botoes],
@@ -337,11 +338,12 @@ class TestCategoriasEstreita(BaseTelas):
         self.entrar()
         self.clicar(self.aba("categorias"))
         linhas = [c for c in self.controles(ft.Container) if c.data in ("linha_categoria", "linha_categoria_empilhada")]
-        self.assertEqual(len(linhas), 16)
+        self.assertEqual(len(linhas), 17)  # F1 À Vista, AV02 (27/11/2026): + "Compras à vista"
         for linha in linhas:
             self.assertEqual(linha.data, "linha_categoria_empilhada")
             self.assertIsInstance(linha.content, ft.Column)
-            padrao = "Cartão de crédito" in [t.value for t in percorrer(linha) if isinstance(t, ft.Text)]
+            nomes_linha = [t.value for t in percorrer(linha) if isinstance(t, ft.Text)]
+            padrao = "Cartão de crédito" in nomes_linha or "Compras à vista" in nomes_linha
             # F1 À Vista, E2 (D03): a categoria padrão das supercontas fica sem botões (só o cadeado).
             self.assertEqual(len([b for b in percorrer(linha) if isinstance(b, ft.IconButton)]), 0 if padrao else 3)
             nome = next(t for t in percorrer(linha) if isinstance(t, ft.Text) and t.size == 16)
@@ -354,7 +356,10 @@ class TestGrafico(BaseTelas):
         extras = [f"Extra {i:02d}" for i in range(14)]
         for nome in extras:
             db.criar_categoria(self.uid, nome)
-        categorias = sorted(db.listar_categorias(self.uid), key=lambda c: c["id"])
+        # F1 À Vista, AV02 (27/11/2026): a "Compras à vista" (padrão, criada no cadastro) fica fora: os mesmos
+        # 30 gastos por categoria de antes; sem gastos, ela não entra no gráfico.
+        categorias = sorted((c for c in db.listar_categorias(self.uid) if c["chave"] != "compras_avista"),
+                            key=lambda c: c["id"])
         self.assertEqual(len(categorias), 30)
         for i, cat in enumerate(categorias):
             db.criar_conta_unica(self.uid, f"Gasto {i}", 10.0 + i, f"2026-09-{(i % 27) + 1:02d}", categoria_id=cat["id"])

@@ -57,9 +57,14 @@ class TestNovaSuperconta(BaseE5):
                         for c in self.por_data(pagina, "modalidade_da_superconta").controls}
         self.assertEqual(selecionados, {"modalidade_avista": True, "modalidade_credito": False})
         rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
-        self.assertTrue({"Nome da superconta", "Mês", "Ano", "Descrição (opcional)"} <= rotulos)
-        self.assertFalse({"Valor total da fatura", "Vencimento da fatura", "Categoria"} & rotulos)
-        self.assertEqual((self.campo(pagina, "Mês").value, self.campo(pagina, "Ano").value), ("9", "2026"))
+        # AV01 (27/11/2026): "Competência inicial" passou para os rótulos de Mês e Ano (mesma linha do Nome).
+        # AV03: a Categoria aparece como campo fixo (somente leitura), nunca como seletor.
+        self.assertTrue({"Nome da superconta", "Mês inicial", "Ano inicial", "Categoria",
+                         "Descrição (opcional)"} <= rotulos)
+        self.assertFalse({"Valor total da fatura", "Vencimento da fatura"} & rotulos)
+        self.assertTrue(self.campo(pagina, "Categoria").read_only)
+        self.assertEqual((self.campo(pagina, "Mês inicial").value, self.campo(pagina, "Ano inicial").value),
+                         ("9", "2026"))
         self.assertIn("Superconta à vista", self.textos(pagina))
         # Voltar: de volta à Nova conta (conta comum)
         self.clicar(pagina, self.por_data(pagina, "voltar_nova_superconta"))
@@ -82,7 +87,7 @@ class TestNovaSuperconta(BaseE5):
         self.nova_conta(pagina)
         self.clicar(pagina, self.por_data(pagina, "modo_superconta"))
         self.campo(pagina, "Nome da superconta").value = "Viagem"
-        self.campo(pagina, "Mês").value = "7"
+        self.campo(pagina, "Mês inicial").value = "7"  # AV01: rótulo "Mês inicial"
         self.clicar(pagina, self.por_data(pagina, "salvar_superconta"))
         sc = self.consultar("SELECT id FROM f1_supercontas WHERE nome = 'Viagem'")[0][0]
         self.assertEqual(supercontas.obter_superconta(sc)["competencia_inicial"], "2026-07")
@@ -262,10 +267,16 @@ class TestEditarEExcluirAvista(BaseAvistaPronta):
     def test_editar_so_nome_e_descricao(self):
         pagina = self.abrir_avista(COMPRAS)
         self.clicar(pagina, self.por_data(pagina, "f1_editar_superconta"))
-        rotulos = {c.label for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))}
-        self.assertEqual(rotulos, {"Nome da superconta", "Descrição (opcional)"})
-        self.campo(pagina, "Nome da superconta").value = "Dia a dia"
+        # AV05 (27/11/2026): só nome e descrição se editam; Categoria e Compras relacionadas são somente
+        # leitura; nenhum campo de vencimento, total, parcelas, recorrência ou pagamento.
+        campos = [c for c in self.todos(pagina) if isinstance(c, (ft.TextField, ft.Dropdown))]
+        self.assertEqual({c.label for c in campos if not getattr(c, "read_only", False)},
+                         {"Nome da superconta", "Descrição (opcional)"})
+        self.assertEqual({c.label for c in campos if getattr(c, "read_only", False)},
+                         {"Categoria", "Compras relacionadas"})
+        self.digitar(pagina, self.campo(pagina, "Nome da superconta"), "Dia a dia")
         self.clicar(pagina, self.por_data(pagina, "f1_salvar_superconta"))
+        self.clicar(pagina, self.botao_no_dialogo(pagina, "Entendi"))  # AV05: "Alteração salva", como no crédito
         self.assertEqual(supercontas.obter_superconta(self.avista)["nome"], "Dia a dia")
         self.assertIn("Dia a dia", self.textos(pagina))
 
