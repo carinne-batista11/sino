@@ -616,33 +616,30 @@ def _criar_fatura(cursor, superconta_id, competencia, total_informado=None):
         "INSERT INTO f1_faturas (conta_id, superconta_id, competencia, total_informado) VALUES (?, ?, ?, ?)",
         (conta_id, superconta_id, competencia, total_informado),
     )
-    # Sino 6.16: a data de fechamento da fatura nova vem do padrão (como o vencimento vem do dia de
-    # vencimento), só a partir da competência em que o padrão começou a valer.
-    padrao = _fechamento_padrao(cursor, superconta_id)
-    if padrao is not None and competencia >= padrao[2]:
-        cursor.execute("UPDATE f1_faturas SET data_fechamento = ? WHERE conta_id = ?",
-                       (_fechamento_calculado(cursor, superconta_id, competencia, padrao), conta_id))
+    # Sino 6.16 (AC02): a fatura nova não grava fechamento -- a data vem do padrão vigente na competência
+    # (histórico em f1_fechamento_padroes), calculada como para os meses sem fatura.
     return conta_id
 
 
 # ------------------------------------------------------------------
 #  Sino 6.16: fechamento das faturas (só crédito; informação de calendário)
 #
-#  Fechamento PADRÃO da superconta (`dia_fechamento`, `fechamento_mes_anterior`, `fechamento_desde`) e
-#  a DATA de cada fatura (`f1_faturas.data_fechamento`), gravada quando a fatura é criada, como o
-#  vencimento; `fechamento_ajustado` = 1 marca um ajuste individual, que o padrão não sobrescreve.
-#  Regras:
-#    * o fechamento fica depois do vencimento anterior e antes do vencimento da própria fatura (no mesmo
-#      mês dele ou no anterior); calculado pelo padrão: o dia (ajustado ao fim do mês, como o
-#      vencimento) no mês da competência ou no anterior; se cair no vencimento ou depois (meses curtos),
-#      a véspera do vencimento;
-#    * compra NO DIA do fechamento vai para a fatura seguinte (as compras até a véspera entram nela);
-#    * nenhuma data histórica fictícia: faturas de antes de `fechamento_desde` ficam sem data;
-#    * nada aqui muda compra, parcela, recorrência, total, pagamento, estorno ou situação de fatura: as
-#      datas só orientam (Detalhes e a sugestão da fatura no cadastro das compras).
+#  AC02/AC03 (11/12/2026): HISTÓRICO dos padrões (`f1_fechamento_padroes`: cada linha vale de `desde` até
+#  a linha seguinte; dia vazio = período sem fechamento) e, em `f1_faturas`, só as EXCEÇÕES individuais
+#  (`fechamento_ajustado` = 1: com data = ajuste; sem data = removido só nesta fatura).
+#  Regra ÚNICA da data de fechamento de uma competência (`_fechamento_da_competencia`), usada por Detalhes,
+#  sugestão, Editar compra, P02, painel do cadastro e situação do ciclo:
+#    1. exceção individual da fatura (ajuste ou remoção);
+#    2. senão, o padrão VIGENTE NAQUELA competência (com ou sem fatura no banco);
+#    3. senão, não informado. Nenhuma data é inventada com um padrão de outro período.
+#  Cálculo pelo padrão: o dia (ajustado ao fim do mês, como o vencimento) no mês da competência ou no
+#  anterior; se cair no vencimento ou depois (meses curtos), a véspera do vencimento.
+#  Compra NO DIA do fechamento vai para a fatura seguinte. Nada aqui muda compra, parcela, recorrência,
+#  total, pagamento, estorno ou situação de fatura.
 # ------------------------------------------------------------------
 ESCOPOS_FECHAMENTO = ("somente", "em_diante")
 _SEM_MUDANCA_NO_FECHAMENTO = object()
+SITUACOES_DO_CICLO = ("futura", "aberta", "fechada")
 
 
 class FechamentoInvalidoError(SupercontaError):
@@ -657,11 +654,13 @@ def _data_br(data_iso):
     return date.fromisoformat(data_iso).strftime("%d/%m/%Y")
 
 
-def _fechamento_padrao(cursor, superconta_id):
-    """(dia, mês anterior 0/1, competência desde) ou None (sem fechamento padrão)."""
-    linha = cursor.execute("SELECT dia_fechamento, fechamento_mes_anterior, fechamento_desde FROM f1_supercontas "
-                           "WHERE id = ?", (superconta_id,)).fetchone()
-    return None if linha is None or linha[0] is None else tuple(linha)
+def _padrao_vigente(cursor, superconta_id, competencia):
+    """(dia, mês anterior 0/1) do padrão que vale em `competencia` -- a linha do histórico com o maior
+    `desde` até ela -- ou None (antes do primeiro padrão, ou num período sem fechamento)."""
+    linha = cursor.execute(
+        "SELECT dia_fechamento, fechamento_mes_anterior FROM f1_fechamento_padroes WHERE superconta_id = ? "
+        "AND desde <= ? ORDER BY desde DESC LIMIT 1", (superconta_id, competencia)).fetchone()
+    return None if linha is None or linha[0] is None else (linha[0], linha[1])
 
 
 def _vencimento_da_competencia(cursor, superconta_id, competencia):
@@ -673,28 +672,43 @@ def _vencimento_da_competencia(cursor, superconta_id, competencia):
 
 
 def _fechamento_calculado(cursor, superconta_id, competencia, padrao):
-    dia, mes_anterior, _ = padrao
+    dia, mes_anterior = padrao
     data = data_da_fatura(dia, somar_meses(competencia, -1) if mes_anterior else competencia)
     vencimento = _vencimento_da_competencia(cursor, superconta_id, competencia)
     return data if data < vencimento else _menos_um_dia(vencimento)
 
 
-def _fechamento_da_competencia(cursor, superconta_id, competencia, para_sugestao=False):
-    """{"data", "origem"}: "ajuste" (ajuste individual, inclusive "sem fechamento" nesta fatura), "fatura"
-    (data gravada pelo padrão), "padrao" (calculada para um mês sem fatura, a partir de `desde`; para a
-    sugestão, em qualquer mês) ou None (não informado)."""
+def _fechamento_da_competencia(cursor, superconta_id, competencia):
+    """Regra única (ver o cabeçalho): {"data", "origem"} com origem "ajuste" (data individual), "removido"
+    (fechamento removido só nesta fatura; data None), "padrao" (calculada pelo padrão vigente) ou None
+    (não informado; também em superconta à vista)."""
+    if _modalidade(cursor, superconta_id) != "credito":
+        return {"data": None, "origem": None}
     linha = cursor.execute("SELECT data_fechamento, fechamento_ajustado FROM f1_faturas WHERE superconta_id = ? "
                            "AND competencia = ?", (superconta_id, competencia)).fetchone()
-    if linha is not None and linha[0] is not None:
-        return {"data": linha[0], "origem": "ajuste" if linha[1] else "fatura"}
-    if linha is not None and linha[1] and not para_sugestao:
-        return {"data": None, "origem": "ajuste"}  # fechamento removido só nesta fatura
-    padrao = _fechamento_padrao(cursor, superconta_id)
-    # Exibição: um mês SEM fatura a partir de `desde` mostra o padrão; fatura sem data (anterior ao padrão)
-    # fica "não informado" -- nenhuma data histórica fictícia. Sugestão: o padrão vale para qualquer mês.
-    if padrao is not None and (para_sugestao or (linha is None and competencia >= padrao[2])):
+    if linha is not None and linha[1]:
+        return {"data": linha[0], "origem": "ajuste" if linha[0] else "removido"}
+    padrao = _padrao_vigente(cursor, superconta_id, competencia)
+    if padrao is not None:
         return {"data": _fechamento_calculado(cursor, superconta_id, competencia, padrao), "origem": "padrao"}
     return {"data": None, "origem": None}
+
+
+def _situacao_do_ciclo(cursor, superconta_id, competencia, hoje):
+    """AC07: "fechada" (hoje >= fechamento), "aberta" (fechamento anterior <= hoje < fechamento) ou "futura"
+    (hoje < fechamento anterior); None sem informação suficiente. Sem a data do fechamento anterior, a
+    fatura ainda é "aberta" quando hoje já passou do vencimento anterior (o fechamento anterior é sempre
+    antes dele): é dedução, não data inventada. Independente da situação de pagamento."""
+    fechamento = _fechamento_da_competencia(cursor, superconta_id, competencia)["data"]
+    if fechamento is None:
+        return None
+    if hoje >= fechamento:
+        return "fechada"
+    anterior = somar_meses(competencia, -1)
+    fechamento_anterior = _fechamento_da_competencia(cursor, superconta_id, anterior)["data"]
+    if fechamento_anterior is not None:
+        return "aberta" if hoje >= fechamento_anterior else "futura"
+    return "aberta" if hoje >= _vencimento_da_competencia(cursor, superconta_id, anterior) else None
 
 
 def _validar_fechamento(cursor, superconta_id, competencia, data_fechamento, vencimento):
@@ -710,32 +724,58 @@ def _validar_fechamento(cursor, superconta_id, competencia, data_fechamento, ven
 
 
 def _conferir_calendario(cursor, superconta_id, desde_competencia=None):
-    """Depois de mudar vencimento ou fechamento: o padrão no mesmo mês precisa ficar antes do dia de
-    vencimento, e cada fatura (a partir de `desde_competencia`) com data de fechamento precisa tê-la entre
-    o início do mês anterior e a véspera do próprio vencimento. FechamentoInvalidoError, e a transação
-    de quem chama é desfeita."""
-    padrao = _fechamento_padrao(cursor, superconta_id)
+    """Depois de mudar vencimento ou fechamento, da competência `desde_competencia` (padrão: a inicial)
+    em diante: (a) padrão no mesmo mês com dia antes do dia de vencimento; (b) cada data de fechamento
+    efetiva (ajustes e padrões, com ou sem fatura, por 24 meses ou até a última fatura) depois do
+    vencimento anterior e antes do próprio vencimento. FechamentoInvalidoError; a transação de quem
+    chama é desfeita."""
     dia_vencimento = _dados_superconta(cursor, superconta_id)[2]
-    if padrao is not None and not padrao[1] and padrao[0] >= dia_vencimento:
-        raise FechamentoInvalidoError(f"O fechamento (dia {padrao[0]}) precisa ser antes do vencimento (dia "
-                                      f"{dia_vencimento}) no mesmo mês. Ajuste também o fechamento.")
-    for competencia, fechamento, vencimento in cursor.execute(
-            "SELECT f.competencia, f.data_fechamento, c.data_vencimento FROM f1_faturas f "
-            "JOIN contas c ON c.id = f.conta_id WHERE f.superconta_id = ? AND f.data_fechamento IS NOT NULL "
-            "AND f.competencia >= ? ORDER BY f.competencia", (superconta_id, desde_competencia or "")).fetchall():
-        inicio = date.fromisoformat(vencimento).replace(day=1)
-        inicio = (inicio.replace(year=inicio.year - 1, month=12) if inicio.month == 1
-                  else inicio.replace(month=inicio.month - 1)).isoformat()
-        if not inicio <= fechamento < vencimento:
-            raise FechamentoInvalidoError(
-                f"O fechamento da fatura de {_nome_da_competencia(competencia)} ({_data_br(fechamento)}) ficaria "
-                f"fora do período antes do vencimento ({_data_br(vencimento)}). Ajuste o fechamento dessa fatura.")
+    inicio = desde_competencia or cursor.execute(
+        "SELECT competencia_inicial FROM f1_supercontas WHERE id = ?", (superconta_id,)).fetchone()[0]
+    padroes = [_padrao_vigente(cursor, superconta_id, inicio)] + [
+        (dia, mes) for dia, mes in cursor.execute(
+            "SELECT dia_fechamento, fechamento_mes_anterior FROM f1_fechamento_padroes WHERE superconta_id = ? "
+            "AND desde > ? AND dia_fechamento IS NOT NULL", (superconta_id, inicio)).fetchall()]
+    for padrao in padroes:
+        if padrao is not None and not padrao[1] and padrao[0] >= dia_vencimento:
+            raise FechamentoInvalidoError(f"O fechamento (dia {padrao[0]}) precisa ser antes do vencimento (dia "
+                                          f"{dia_vencimento}) no mesmo mês. Ajuste também o fechamento.")
+    ultima = cursor.execute("SELECT MAX(competencia) FROM f1_faturas WHERE superconta_id = ?",
+                            (superconta_id,)).fetchone()[0]
+    fim = max(somar_meses(inicio, 24), ultima or inicio)
+    competencia = inicio
+    while competencia <= fim:
+        fechamento = _fechamento_da_competencia(cursor, superconta_id, competencia)["data"]
+        if fechamento is not None:
+            vencimento = _vencimento_da_competencia(cursor, superconta_id, competencia)
+            anterior = _vencimento_da_competencia(cursor, superconta_id, somar_meses(competencia, -1))
+            if not anterior < fechamento < vencimento:
+                raise FechamentoInvalidoError(
+                    f"O fechamento da fatura de {_nome_da_competencia(competencia)} ({_data_br(fechamento)}) "
+                    f"ficaria fora do período entre o vencimento anterior ({_data_br(anterior)}) e o vencimento "
+                    f"({_data_br(vencimento)}). Ajuste o fechamento dessa fatura.")
+        competencia = somar_meses(competencia, 1)
+
+
+def _ajustes_depois_de(cursor, superconta_id, competencia):
+    """[{"competencia", "data"}] das exceções individuais (ajuste ou remoção, data None) DEPOIS de
+    `competencia`, em ordem."""
+    return [{"competencia": comp, "data": data} for comp, data in cursor.execute(
+        "SELECT competencia, data_fechamento FROM f1_faturas WHERE superconta_id = ? AND competencia > ? "
+        "AND fechamento_ajustado = 1 ORDER BY competencia", (superconta_id, competencia)).fetchall()]
 
 
 def _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, escopo):
-    """Grava o fechamento da fatura de `competencia` (que precisa existir): "somente" = ajuste individual;
-    "em_diante" = novo padrão a partir dela (faturas seguintes recalculadas, salvo os ajustes individuais;
-    as anteriores não mudam). `data_fechamento` None remove (nesta fatura, ou o padrão dali em diante)."""
+    """Grava o fechamento da fatura de `competencia` (que precisa existir). Retorna o que foi feito:
+    {"operacao": "ajuste" | "remocao_individual" | "padrao" | "remocao_padrao", "data", "ajustes"}.
+      * "somente" + data = ajuste individual; "somente" + None = removido só nesta fatura;
+      * "em_diante" + data = novo padrão a partir desta competência: as linhas do histórico desta em diante
+        são substituídas (o padrão anterior continua valendo antes dela); esta fatura passa a seguir o
+        padrão; os ajustes individuais POSTERIORES continuam ("ajustes" = os preservados);
+      * "em_diante" + None = sem fechamento desta competência em diante (linha sem dia no histórico, se
+        havia padrão antes) e as exceções individuais desta e das posteriores são desfeitas, pois a pessoa
+        pediu a remoção do período inteiro ("ajustes" = os removidos, mostrados antes da confirmação).
+    As competências anteriores nunca mudam."""
     if escopo not in ESCOPOS_FECHAMENTO:
         raise ValorInvalidoError("Escolha \"Somente esta fatura\" ou \"Esta fatura e as seguintes\".")
     _exigir_credito(cursor, superconta_id)
@@ -749,26 +789,25 @@ def _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, esc
     if escopo == "somente":
         cursor.execute("UPDATE f1_faturas SET data_fechamento = ?, fechamento_ajustado = 1 WHERE conta_id = ?",
                        (data_fechamento, fatura[0]))
-        return
-    padrao = _fechamento_padrao(cursor, superconta_id)
+        return {"operacao": "ajuste" if data_fechamento else "remocao_individual", "data": data_fechamento,
+                "ajustes": []}
+    posteriores = _ajustes_depois_de(cursor, superconta_id, competencia)
+    cursor.execute("DELETE FROM f1_fechamento_padroes WHERE superconta_id = ? AND desde >= ?",
+                   (superconta_id, competencia))
+    anterior = _padrao_vigente(cursor, superconta_id, competencia)  # agora, o que valia antes desta
     if data_fechamento is None:
-        cursor.execute("UPDATE f1_supercontas SET dia_fechamento = NULL, fechamento_mes_anterior = NULL, "
-                       "fechamento_desde = NULL WHERE id = ?", (superconta_id,))
-        cursor.execute("UPDATE f1_faturas SET data_fechamento = NULL WHERE superconta_id = ? AND competencia >= ? "
-                       "AND fechamento_ajustado = 0", (superconta_id, competencia))
-        cursor.execute("UPDATE f1_faturas SET fechamento_ajustado = 0 WHERE conta_id = ?", (fatura[0],))
-        return
-    desde = competencia if padrao is None else min(padrao[2], competencia)
-    cursor.execute("UPDATE f1_supercontas SET dia_fechamento = ?, fechamento_mes_anterior = ?, fechamento_desde = ? "
-                   "WHERE id = ?", (dia_mes[0], dia_mes[1], desde, superconta_id))
-    novo = _fechamento_padrao(cursor, superconta_id)
-    for conta_id, comp in cursor.execute(
-            "SELECT conta_id, competencia FROM f1_faturas WHERE superconta_id = ? AND competencia > ? "
-            "AND fechamento_ajustado = 0", (superconta_id, competencia)).fetchall():
-        cursor.execute("UPDATE f1_faturas SET data_fechamento = ? WHERE conta_id = ?",
-                       (_fechamento_calculado(cursor, superconta_id, comp, novo), conta_id))
-    cursor.execute("UPDATE f1_faturas SET data_fechamento = ?, fechamento_ajustado = 0 WHERE conta_id = ?",
-                   (data_fechamento, fatura[0]))
+        if anterior is not None:
+            cursor.execute("INSERT INTO f1_fechamento_padroes (superconta_id, desde, dia_fechamento, "
+                           "fechamento_mes_anterior) VALUES (?, ?, NULL, NULL)", (superconta_id, competencia))
+        cursor.execute("UPDATE f1_faturas SET data_fechamento = NULL, fechamento_ajustado = 0 "
+                       "WHERE superconta_id = ? AND competencia >= ?", (superconta_id, competencia))
+        return {"operacao": "remocao_padrao", "data": None, "ajustes": posteriores}
+    if anterior != dia_mes:
+        cursor.execute("INSERT INTO f1_fechamento_padroes (superconta_id, desde, dia_fechamento, "
+                       "fechamento_mes_anterior) VALUES (?, ?, ?, ?)", (superconta_id, competencia, *dia_mes))
+    cursor.execute("UPDATE f1_faturas SET data_fechamento = NULL, fechamento_ajustado = 0 WHERE conta_id = ?",
+                   (fatura[0],))
+    return {"operacao": "padrao", "data": data_fechamento, "ajustes": posteriores}
 
 
 def alterar_fechamento(superconta_id, competencia, data_fechamento, escopo):
@@ -777,31 +816,45 @@ def alterar_fechamento(superconta_id, competencia, data_fechamento, escopo):
     _validar_competencia(competencia)
 
     def operacao(cursor):
-        _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, escopo)
-        _conferir_calendario(cursor, superconta_id)
-    _executar(operacao)
+        resultado = _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, escopo)
+        _conferir_calendario(cursor, superconta_id, competencia)
+        return resultado
+    return _executar(operacao)
 
 
 def fechamento_da_competencia(superconta_id, competencia):
-    """Só leitura: {"data", "origem", "fechada"} do fechamento da fatura de `competencia` (ver
-    _fechamento_da_competencia); "fechada" = hoje é o dia do fechamento ou depois (None sem data)."""
+    """Só leitura: {"data", "origem", "situacao", "fechada"} da competência (regra única; ver
+    _fechamento_da_competencia e _situacao_do_ciclo); "fechada" = situacao == "fechada" (None sem data)."""
     _validar_competencia(competencia)
 
     def consulta(cursor):
-        if _modalidade(cursor, superconta_id) != "credito":
-            return {"data": None, "origem": None, "fechada": None}
         resultado = _fechamento_da_competencia(cursor, superconta_id, competencia)
-        resultado["fechada"] = (None if resultado["data"] is None
-                                else db.date.today().isoformat() >= resultado["data"])
+        resultado["situacao"] = (_situacao_do_ciclo(cursor, superconta_id, competencia, db.date.today().isoformat())
+                                 if resultado["data"] is not None else None)
+        resultado["fechada"] = None if resultado["data"] is None else resultado["situacao"] == "fechada"
         return resultado
     return _ler(consulta)
 
 
+def vencimento_da_competencia(superconta_id, competencia):
+    """Só leitura: o vencimento da fatura de `competencia` (gravado ou, sem fatura, o previsto)."""
+    _validar_competencia(competencia)
+    return _ler(lambda cursor: _vencimento_da_competencia(cursor, superconta_id, competencia))
+
+
+def ajustes_depois_de(superconta_id, competencia):
+    """Só leitura: as exceções individuais de fechamento depois de `competencia` (ver _ajustes_depois_de)."""
+    _validar_competencia(competencia)
+    return _ler(lambda cursor: _ajustes_depois_de(cursor, superconta_id, competencia))
+
+
 def competencia_sugerida(superconta_id, data_compra):
-    """Só leitura: {"competencia", "fechamento"} da fatura sugerida para uma compra de `data_compra`
-    (ISO) -- a primeira competência cujo fechamento é DEPOIS da data (compra no dia do fechamento vai
-    para a seguinte) -- ou None (data vazia, superconta à vista ou sem fechamento suficiente). Usa a data
-    gravada de cada fatura e, para os meses sem ela, o padrão. Só sugestão: nada é gravado."""
+    """Só leitura: {"competencia", "fechamento"} da fatura sugerida para uma compra de `data_compra` (ISO)
+    ou None. A fatura C é sugerida quando fechamento(C) é DEPOIS da data (compra no dia do fechamento vai
+    para a seguinte) e a data não é anterior ao fechamento de C-1 -- conhecido, ou garantido por a data já
+    ser do vencimento de C-1 em diante (o fechamento vem sempre antes do vencimento). Uma competência sem
+    fechamento só é pulada quando a data já passou do vencimento dela; senão não há informação suficiente
+    e não há sugestão (a escolha fica com a pessoa). Datas pela regra única. Nada é gravado."""
     if not data_compra:
         return None
     _validar_data(data_compra, "Informe uma data válida.")
@@ -809,19 +862,22 @@ def competencia_sugerida(superconta_id, data_compra):
     def consulta(cursor):
         if _modalidade(cursor, superconta_id) != "credito":
             return None
-        padrao = _fechamento_padrao(cursor, superconta_id)
         base = competencia_de(data_compra)
         for deslocamento in range(-1, 3):
             competencia = somar_meses(base, deslocamento)
-            fechamento = _fechamento_da_competencia(cursor, superconta_id, competencia, para_sugestao=True)["data"]
-            if fechamento is None or data_compra >= fechamento:
+            fechamento = _fechamento_da_competencia(cursor, superconta_id, competencia)["data"]
+            if fechamento is None:
+                if data_compra >= _vencimento_da_competencia(cursor, superconta_id, competencia):
+                    continue
+                return None
+            if data_compra >= fechamento:
                 continue
-            if padrao is None:  # sem padrão, só com as duas datas conhecidas (a anterior e esta)
-                anterior = _fechamento_da_competencia(cursor, superconta_id, somar_meses(competencia, -1),
-                                                      para_sugestao=True)["data"]
-                if anterior is None or data_compra < anterior:
-                    return None
-            return {"competencia": competencia, "fechamento": fechamento}
+            anterior = somar_meses(competencia, -1)
+            fechamento_anterior = _fechamento_da_competencia(cursor, superconta_id, anterior)["data"]
+            if (fechamento_anterior is not None and data_compra >= fechamento_anterior) or (
+                    data_compra >= _vencimento_da_competencia(cursor, superconta_id, anterior)):
+                return {"competencia": competencia, "fechamento": fechamento}
+            return None
         return None
     return _ler(consulta)
 
@@ -911,18 +967,20 @@ def _simulacao():
 def obter_superconta(superconta_id):
     linha = _ler(lambda cursor: cursor.execute(
         "SELECT usuario_id, nome, dia_vencimento, categoria_id, descricao, modalidade, competencia_inicial, "
-        "competencia_final, dia_fechamento, fechamento_mes_anterior, fechamento_desde FROM f1_supercontas "
-        "WHERE id = ?", (superconta_id,)).fetchone())
+        "competencia_final FROM f1_supercontas WHERE id = ?", (superconta_id,)).fetchone())
     if linha is None:
         raise SupercontaNaoEncontradaError()
-    (usuario_id, nome, dia, categoria_id, descricao, modalidade, inicial, final,
-     dia_fechamento, mes_anterior, desde) = linha
+    usuario_id, nome, dia, categoria_id, descricao, modalidade, inicial, final = linha
+    padroes = _ler(lambda cursor: cursor.execute(
+        "SELECT desde, dia_fechamento, fechamento_mes_anterior FROM f1_fechamento_padroes WHERE superconta_id = ? "
+        "ORDER BY desde", (superconta_id,)).fetchall())
     return {"id": superconta_id, "usuario_id": usuario_id, "nome": nome, "dia_vencimento": dia,
             "categoria_id": categoria_id, "descricao": descricao, "modalidade": modalidade,
             "competencia_inicial": inicial, "competencia_final": final,
-            # Sino 6.16: fechamento padrão (None = sem fechamento padrão).
-            "fechamento_padrao": None if dia_fechamento is None else {
-                "dia": dia_fechamento, "mes_anterior": bool(mes_anterior), "desde": desde}}
+            # Sino 6.16 (AC02): histórico dos padrões de fechamento (dia None = período sem fechamento).
+            "fechamento_padroes": [{"desde": desde, "dia": dia_f,
+                                    "mes_anterior": None if mes is None else bool(mes)}
+                                   for desde, dia_f, mes in padroes]}
 
 
 # ------------------------------------------------------------------
@@ -1343,7 +1401,8 @@ def criar_superconta(usuario_id, nome, total, data_vencimento, *, descricao=None
     "Cartão de crédito", criada se faltar), herdada pelas compras sem categoria
     própria e pelo restante não detalhado nos gráficos.
     Sino 6.16: `data_fechamento` (ISO, opcional) é o fechamento desta primeira fatura -- depois do
-    vencimento anterior e antes do dela -- e define o fechamento padrão (dia e mês) a partir dela."""
+    vencimento anterior e antes do dela -- e define o primeiro padrão do histórico (dia e mês) a partir
+    dela."""
     _validar_nome(nome, "Digite um nome para a superconta.")
     descricao = limites.normalizar_descricao(descricao)
     db._validar_textos_conta(nome, descricao)
@@ -1362,9 +1421,9 @@ def criar_superconta(usuario_id, nome, total, data_vencimento, *, descricao=None
         if data_fechamento is not None:
             dia_fechamento, mes_anterior = _validar_fechamento(
                 cursor, superconta_id, competencia_de(data_vencimento), data_fechamento, data_vencimento)
-            cursor.execute("UPDATE f1_supercontas SET dia_fechamento = ?, fechamento_mes_anterior = ?, "
-                           "fechamento_desde = ? WHERE id = ?",
-                           (dia_fechamento, mes_anterior, competencia_de(data_vencimento), superconta_id))
+            cursor.execute("INSERT INTO f1_fechamento_padroes (superconta_id, desde, dia_fechamento, "
+                           "fechamento_mes_anterior) VALUES (?, ?, ?, ?)",
+                           (superconta_id, competencia_de(data_vencimento), dia_fechamento, mes_anterior))
         _criar_fatura(cursor, superconta_id, competencia_de(data_vencimento), total)
         _sincronizar(cursor, superconta_id)
         _conferir_calendario(cursor, superconta_id)
@@ -1513,13 +1572,8 @@ def _mudar_vencimento(cursor, superconta_id, competencia, data_vencimento):
             (superconta_id, competencia)).fetchall():
         if not _tem_registros_de_pagamento(cursor, conta_id):
             cursor.execute("UPDATE contas SET data_vencimento = ? WHERE id = ?", (data_da_fatura(dia, comp), conta_id))
-            # Sino 6.16: o fechamento que veio do padrão acompanha o novo vencimento; um ajuste individual
-            # fica e é conferido no fim da edição (_conferir_calendario).
-            padrao = _fechamento_padrao(cursor, superconta_id)
-            if padrao is not None and comp >= padrao[2]:
-                cursor.execute("UPDATE f1_faturas SET data_fechamento = ? WHERE conta_id = ? AND fechamento_ajustado = 0 "
-                               "AND data_fechamento IS NOT NULL",
-                               (_fechamento_calculado(cursor, superconta_id, comp, padrao), conta_id))
+            # Sino 6.16: o fechamento calculado pelo padrão acompanha o novo vencimento (é calculado, não
+            # gravado); os ajustes individuais ficam e são conferidos no fim da edição (_conferir_calendario).
 
 
 def editar_superconta(superconta_id, competencia, nome, *, descricao=None, total=None, data_vencimento=None,
@@ -1535,6 +1589,7 @@ def editar_superconta(superconta_id, competencia, nome, *, descricao=None, total
       * Sino 6.16: `data_fechamento` (ISO, ou None para remover) com `escopo_fechamento` "somente" (ajuste
         desta fatura) ou "em_diante" (novo padrão a partir dela): ver _aplicar_fechamento; omitido = não
         alterar. Vencimento e fechamento são conferidos juntos depois das duas mudanças.
+    Retorna {"fechamento": o resultado de _aplicar_fechamento, ou None sem mudança no fechamento}.
     Não existe conversão de superconta em conta comum.
     """
     _validar_competencia(competencia)
@@ -1550,15 +1605,17 @@ def editar_superconta(superconta_id, competencia, nome, *, descricao=None, total
                        (nome, descricao, superconta_id))
         if data_vencimento is not None:
             _mudar_vencimento(cursor, superconta_id, competencia, data_vencimento)
+        resultado = None
         if data_fechamento is not _SEM_MUDANCA_NO_FECHAMENTO:
-            _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, escopo_fechamento)
+            resultado = _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, escopo_fechamento)
         if total is not None:
             _definir_total(cursor, superconta_id, competencia, total)
         _sincronizar(cursor, superconta_id)
         if data_vencimento is not None or data_fechamento is not _SEM_MUDANCA_NO_FECHAMENTO:
-            _conferir_calendario(cursor, superconta_id)
+            _conferir_calendario(cursor, superconta_id, competencia)
+        return {"fechamento": resultado}
 
-    _executar(operacao)
+    return _executar(operacao)
 
 
 def definir_total(superconta_id, competencia, total):
@@ -1905,6 +1962,8 @@ def excluir_superconta(superconta_id, competencia, escopo):
         cursor.execute("DELETE FROM f1_lancamentos_series WHERE superconta_id = ?", (superconta_id,))
         # v13 (E1): vínculos antes da superconta (sem ON DELETE CASCADE).
         cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id = ?", (superconta_id,))
+        # Sino 6.16 (v14): o histórico dos padrões de fechamento, também antes da superconta.
+        cursor.execute("DELETE FROM f1_fechamento_padroes WHERE superconta_id = ?", (superconta_id,))
         cursor.execute("DELETE FROM f1_supercontas WHERE id = ?", (superconta_id,))
 
     _executar(operacao)

@@ -3113,26 +3113,42 @@ def migrar_schema_v13(caminho_banco=None):
 
 # ------------------------------------------------------------------
 #  Schema v14 (Sino 6.16): fechamento das faturas das supercontas de crédito.
-#    * f1_supercontas: `dia_fechamento` (1-31) e `fechamento_mes_anterior` (0 = o fechamento cai no
-#      mesmo mês do vencimento; 1 = no mês anterior) formam o fechamento PADRÃO; `fechamento_desde`
-#      é a competência a partir da qual o padrão vale (as anteriores ficam sem data: nenhuma data
-#      histórica fictícia). Os três vazios = sem fechamento padrão (o comportamento da 6.15);
-#    * f1_faturas: `data_fechamento` (AAAA-MM-DD, vazia = não informado) é a data de referência de
-#      cada fatura, gravada como o vencimento; `fechamento_ajustado` = 1 marca um ajuste individual,
-#      que uma mudança do padrão não sobrescreve.
-#  Só informação de calendário: nenhuma conta, compra, valor ou pagamento muda. Aditiva; as
-#  supercontas existentes ficam sem fechamento. Os Comprovantes, antes reservados à v14, passam à v15.
+#    * f1_fechamento_padroes (AC02, 11/12/2026): HISTÓRICO dos padrões de fechamento. Cada linha vale a
+#      partir da competência `desde` até a linha seguinte da mesma superconta: `dia_fechamento` (1-31) e
+#      `fechamento_mes_anterior` (0 = o fechamento cai no mesmo mês do vencimento; 1 = no mês anterior);
+#      os dois vazios = período SEM fechamento (remoção "desta fatura em diante"). Antes da primeira
+#      linha também não há fechamento (nenhuma data histórica fictícia);
+#    * f1_faturas: só as EXCEÇÕES individuais. `fechamento_ajustado` = 1 marca a fatura com fechamento
+#      próprio: `data_fechamento` preenchida = ajuste individual; vazia = fechamento removido só nesta
+#      fatura. Sem exceção (0, data vazia), a data vem do padrão vigente na competência (calculada, não
+#      gravada) -- inclusive para meses ainda sem fatura.
+#  Só informação de calendário: nenhuma conta, compra, valor ou pagamento muda. Aditiva (as supercontas
+#  existentes ficam sem fechamento). Exclusão explícita, como na v13 (sem ON DELETE CASCADE): quem exclui
+#  supercontas apaga antes os padrões delas. Os Comprovantes, antes reservados à v14, passam à v15.
+#  (O protótipo de 10-11/12 usava três colunas em f1_supercontas, nunca publicadas; os bancos fictícios
+#  daquela forma são convertidos por um script do ambiente isolado, fora do aplicativo.)
 # ------------------------------------------------------------------
+TABELA_F1_FECHAMENTO_PADROES = "f1_fechamento_padroes"
 COLUNAS_V14 = (
-    (TABELA_F1_SUPERCONTAS, "dia_fechamento", "INTEGER CHECK (dia_fechamento BETWEEN 1 AND 31)",
-     ("INTEGER", 0, None)),
-    (TABELA_F1_SUPERCONTAS, "fechamento_mes_anterior",
-     "INTEGER CHECK (fechamento_mes_anterior IN (0, 1))", ("INTEGER", 0, None)),
-    (TABELA_F1_SUPERCONTAS, "fechamento_desde", "TEXT", ("TEXT", 0, None)),
     (TABELA_F1_FATURAS, "data_fechamento", "TEXT", ("TEXT", 0, None)),
     (TABELA_F1_FATURAS, "fechamento_ajustado",
      "INTEGER NOT NULL DEFAULT 0 CHECK (fechamento_ajustado IN (0, 1))", ("INTEGER", 1, "0")),
 )
+DDL_F1_FECHAMENTO_PADROES = """
+CREATE TABLE f1_fechamento_padroes (
+    superconta_id INTEGER NOT NULL REFERENCES f1_supercontas(id),
+    desde TEXT NOT NULL,
+    dia_fechamento INTEGER CHECK (dia_fechamento BETWEEN 1 AND 31),
+    fechamento_mes_anterior INTEGER CHECK (fechamento_mes_anterior IN (0, 1)),
+    PRIMARY KEY (superconta_id, desde),
+    CHECK ((dia_fechamento IS NULL) = (fechamento_mes_anterior IS NULL))
+)
+"""
+OBJETOS_F1_FECHAMENTO_PADROES = {
+    ("table", TABELA_F1_FECHAMENTO_PADROES): DDL_F1_FECHAMENTO_PADROES,
+    ("index", "sqlite_autoindex_f1_fechamento_padroes_1"): "",
+}
+CHAVES_F1_FECHAMENTO_PADROES = [("f1_supercontas", "superconta_id", "id")]
 
 
 def _ddl_com_colunas(ddl, tabela, colunas):
@@ -3149,11 +3165,10 @@ def _ddl_com_colunas(ddl, tabela, colunas):
     return base[:restricao.start()] + acrescimos + base[restricao.start():]
 
 
-# Num banco v14, f1_supercontas e f1_faturas têm o DDL com as colunas da v14 depois das da v13.
+# Num banco v14, f1_faturas tem o DDL com as colunas da v14 (f1_supercontas fica como na v13).
 OBJETOS_V12_NA_V14 = {tabela: dict(objetos) for tabela, objetos in OBJETOS_V12_NA_V13.items()}
-for _tabela in (TABELA_F1_SUPERCONTAS, TABELA_F1_FATURAS):
-    OBJETOS_V12_NA_V14[_tabela][("table", _tabela)] = _ddl_com_colunas(
-        OBJETOS_V12_NA_V13[_tabela][("table", _tabela)], _tabela, COLUNAS_V14)
+OBJETOS_V12_NA_V14[TABELA_F1_FATURAS][("table", TABELA_F1_FATURAS)] = _ddl_com_colunas(
+    OBJETOS_V12_NA_V13[TABELA_F1_FATURAS][("table", TABELA_F1_FATURAS)], TABELA_F1_FATURAS, COLUNAS_V14)
 
 
 class SchemaV14IncompativelError(RuntimeError):
@@ -3163,14 +3178,36 @@ class SchemaV14IncompativelError(RuntimeError):
 
 
 def _aplicar_v14(cursor):
-    """As cinco colunas da v14, no cursor de quem chama (banco novo ou migração)."""
+    """Os objetos da v14, no cursor de quem chama (banco novo ou migração): as duas colunas de
+    f1_faturas e a tabela do histórico dos padrões."""
     for tabela, coluna, definicao, _ in COLUNAS_V14:
         cursor.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {definicao}")
+    cursor.execute(DDL_F1_FECHAMENTO_PADROES)
+
+
+def _estado_fechamento_padroes(cursor):
+    """'ausente', 'valida' ou 'incompativel': DDL exato, só o índice da chave primária e a chave
+    estrangeira esperada (como `_estado_competencias_excluidas`)."""
+    tabela = TABELA_F1_FECHAMENTO_PADROES
+    objetos = cursor.execute("SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? OR name = ?",
+                             (tabela, tabela)).fetchall()
+    if not objetos:
+        return "ausente"
+    encontrados = {(tipo, nome): _normalizar_ddl(sql or "") for tipo, nome, sql in objetos}
+    esperados = {chave: _normalizar_ddl(ddl) for chave, ddl in OBJETOS_F1_FECHAMENTO_PADROES.items()}
+    if encontrados != esperados:
+        return "incompativel"
+    cursor.execute(f"PRAGMA foreign_key_list({tabela})")
+    if sorted(tuple(linha[2:5]) for linha in cursor.fetchall()) != CHAVES_F1_FECHAMENTO_PADROES:
+        return "incompativel"
+    return "valida"
 
 
 def _estados_v14(cursor):
-    return {f"{tabela}.{coluna}": _estado_coluna_v6(cursor, tabela, coluna, esperado)
-            for tabela, coluna, _, esperado in COLUNAS_V14}
+    estados = {f"{tabela}.{coluna}": _estado_coluna_v6(cursor, tabela, coluna, esperado)
+               for tabela, coluna, _, esperado in COLUNAS_V14}
+    estados[TABELA_F1_FECHAMENTO_PADROES] = _estado_fechamento_padroes(cursor)
+    return estados
 
 
 def _nao_e_data(coluna):
@@ -3180,27 +3217,26 @@ def _nao_e_data(coluna):
 
 
 def _dados_v14_invalidos(cursor):
-    """Linhas contra as regras da v14: o fechamento padrão completo (dia, mês anterior e competência
-    inicial dele) ou vazio, só em crédito; data de fechamento de fatura válida, só em crédito, antes
-    do vencimento da própria fatura e no mesmo mês dele ou no anterior."""
+    """Linhas contra as regras da v14: padrão de superconta existente e de crédito, com `desde` AAAA-MM;
+    data de fechamento só em exceção individual (`fechamento_ajustado` = 1), data válida, só em crédito,
+    antes do vencimento da própria fatura e no mesmo mês dele ou no anterior."""
     consultas = (
-        f"""SELECT COUNT(*) FROM f1_supercontas
-            WHERE (dia_fechamento IS NULL) != (fechamento_mes_anterior IS NULL)
-               OR (dia_fechamento IS NULL) != (fechamento_desde IS NULL)
-               OR (fechamento_desde IS NOT NULL AND {_nao_e_competencia('fechamento_desde')})
-               OR (dia_fechamento IS NOT NULL AND modalidade != 'credito')""",
+        f"""SELECT COUNT(*) FROM f1_fechamento_padroes p LEFT JOIN f1_supercontas s ON s.id = p.superconta_id
+            WHERE s.id IS NULL OR s.modalidade != 'credito' OR {_nao_e_competencia('p.desde')}""",
         f"""SELECT COUNT(*) FROM f1_faturas f JOIN f1_supercontas s ON s.id = f.superconta_id
             JOIN contas c ON c.id = f.conta_id
             WHERE f.data_fechamento IS NOT NULL
-              AND ({_nao_e_data('f.data_fechamento')} OR s.modalidade != 'credito'
+              AND (f.fechamento_ajustado != 1 OR {_nao_e_data('f.data_fechamento')} OR s.modalidade != 'credito'
                    OR f.data_fechamento >= c.data_vencimento
                    OR f.data_fechamento < date(c.data_vencimento, 'start of month', '-1 month'))""",
+        """SELECT COUNT(*) FROM f1_faturas f JOIN f1_supercontas s ON s.id = f.superconta_id
+           WHERE f.fechamento_ajustado = 1 AND s.modalidade != 'credito'""",
     )
     return sum(cursor.execute(sql).fetchone()[0] for sql in consultas)
 
 
 def _verificar_schema_v14(cursor, versao_esperada=VERSAO_SCHEMA_V14):
-    """Checagens da v13 (com as tabelas da v12 no DDL da v14) + as colunas da v14 e os dados nas regras."""
+    """Checagens da v13 (com as tabelas da v12 no DDL da v14) + os objetos da v14 e os dados nas regras."""
     resultado = _verificar_schema_v13(cursor, versao_esperada=versao_esperada)
     resultado["objetos_v14"] = _estados_v14(cursor)
     validos = all(estado == "valida" for estado in resultado["objetos_v14"].values())
@@ -3224,8 +3260,9 @@ def _todas_as_linhas(cursor, colunas_por_tabela=None):
 
 def migrar_schema_v14(caminho_banco=None):
     """
-    Migração v13 -> v14 (Sino 6.16, fechamento das faturas). Aditiva: as cinco colunas de COLUNAS_V14,
-    todas vazias (e `fechamento_ajustado` = 0). Nenhuma linha de nenhuma tabela muda.
+    Migração v13 -> v14 (Sino 6.16, fechamento das faturas). Aditiva: as duas colunas de COLUNAS_V14,
+    vazias (e `fechamento_ajustado` = 0), e a tabela vazia do histórico dos padrões
+    (`f1_fechamento_padroes`). Nenhuma linha de nenhuma tabela muda.
 
     Mesmo roteiro da v13, dentro de `BEGIN IMMEDIATE`. Antes de qualquer escrita e sem backup:
       * `user_version` não suportada (VersaoDeBancoNaoSuportadaError) ou anterior à 13
@@ -3271,6 +3308,8 @@ def migrar_schema_v14(caminho_banco=None):
 
         existentes = [f"{tabela}.{coluna}" for tabela, coluna, _, _ in COLUNAS_V14
                       if _coluna_existe(cursor, tabela, coluna)]
+        if _tabela_existe(cursor, TABELA_F1_FECHAMENTO_PADROES):
+            existentes.append(TABELA_F1_FECHAMENTO_PADROES)
         if existentes:
             raise SchemaV14IncompativelError([f"banco v{versao} já tem {', '.join(existentes)}"])
         validacao_v13 = _verificar_schema_v13(cursor)
@@ -3292,12 +3331,14 @@ def migrar_schema_v14(caminho_banco=None):
         cursor.execute(f"PRAGMA user_version = {VERSAO_SCHEMA_V14};")
 
         novas_vazias = cursor.execute(
-            "SELECT (SELECT COUNT(*) FROM f1_supercontas WHERE dia_fechamento IS NOT NULL"
-            " OR fechamento_mes_anterior IS NOT NULL OR fechamento_desde IS NOT NULL)"
+            "SELECT (SELECT COUNT(*) FROM f1_fechamento_padroes)"
             " + (SELECT COUNT(*) FROM f1_faturas WHERE data_fechamento IS NOT NULL OR fechamento_ajustado != 0)"
         ).fetchone()[0] == 0
         verificacao = _verificar_schema_v14(cursor)
-        if not verificacao["ok"] or _todas_as_linhas(cursor, colunas_antes) != dados_antes or not novas_vazias:
+        # A tabela nova (vazia, conferida em `novas_vazias`) fica fora da comparação das linhas de antes.
+        dados_depois = {tabela: linhas for tabela, linhas in _todas_as_linhas(cursor, colunas_antes).items()
+                        if tabela in colunas_antes}
+        if not verificacao["ok"] or dados_depois != dados_antes or not novas_vazias:
             raise RuntimeError("Validação pós-migração v14 falhou; alterações revertidas.")
 
         cursor.execute("COMMIT;")
@@ -4309,6 +4350,9 @@ def excluir_usuario(pendencia):
         _apagar_complementos_de_series(cursor, "usuario_id = ?", (pendencia.usuario_id,))
         if _tabela_existe(cursor, TABELA_F1_COMPETENCIAS_EXCLUIDAS):  # F1 À Vista (v13): antes das supercontas
             cursor.execute("DELETE FROM f1_competencias_excluidas WHERE superconta_id IN "
+                           "(SELECT id FROM f1_supercontas WHERE usuario_id = ?)", (pendencia.usuario_id,))
+        if _tabela_existe(cursor, TABELA_F1_FECHAMENTO_PADROES):  # Sino 6.16 (v14): antes das supercontas
+            cursor.execute("DELETE FROM f1_fechamento_padroes WHERE superconta_id IN "
                            "(SELECT id FROM f1_supercontas WHERE usuario_id = ?)", (pendencia.usuario_id,))
         if _tabela_existe(cursor, TABELA_F1_SUPERCONTAS):  # F1 (v12): depois dos vínculos, antes das categorias
             cursor.execute("DELETE FROM f1_supercontas WHERE usuario_id = ?", (pendencia.usuario_id,))

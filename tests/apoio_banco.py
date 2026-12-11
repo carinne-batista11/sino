@@ -188,8 +188,10 @@ class TesteComBancoTemporario(unittest.TestCase):
 
 
 def remover_objetos_v14(executar):
-    """Sino 6.16 (v14): o banco dos testes nasce v14; para montar um banco v13, tira as cinco colunas
-    do fechamento (DROP COLUMN, na ordem inversa) e volta o user_version para 13."""
+    """Sino 6.16 (v14): o banco dos testes nasce v14; para montar um banco v13, tira a tabela do histórico
+    dos padrões e as duas colunas de f1_faturas (DROP COLUMN, na ordem inversa) e volta o user_version
+    para 13."""
+    executar(f"DROP TABLE IF EXISTS {db.TABELA_F1_FECHAMENTO_PADROES}")
     conexao = _conectar_original(db.NOME_DO_BANCO)
     try:
         existentes = {(tabela, linha[1]) for tabela in {t for t, _, _, _ in db.COLUNAS_V14}

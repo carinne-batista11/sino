@@ -125,8 +125,7 @@ class TestBancoNovoV13(BaseV13):
     def test_colunas_novas_no_fim_das_tabelas(self):
         self.assertEqual(self.colunas("f1_supercontas"),
                          ["id", "usuario_id", "nome", "dia_vencimento", "categoria_id", "descricao",
-                          "modalidade", "competencia_inicial", "competencia_final",
-                          "dia_fechamento", "fechamento_mes_anterior", "fechamento_desde"])  # + v14 (6.16)
+                          "modalidade", "competencia_inicial", "competencia_final"])  # a v14 (6.16) não muda
         self.assertEqual(self.colunas("f1_lancamentos"),
                          ["conta_id", "superconta_id", "nao_detalhado", "data_compra", "forma_pagamento"])
         self.assertEqual(self.colunas("categorias"), ["id", "usuario_id", "nome", "icone", "cor", "chave"])
