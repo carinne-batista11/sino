@@ -292,7 +292,9 @@ class TestObservacao06Organizacao(Base):
         self.assertEqual(dados[-2:], ["f1_efeito_na_fatura", "f1_previa_parcelas"])
         # Etapa 1B (Observação 08): a regra fica no "i" do campo da fatura; nenhum texto de ajuda embaixo.
         info = self.por_data(pagina, "f1_primeira_fatura").suffix_icon.controls[0]
-        self.assertIn("A data da compra é só informativa", info.tooltip)
+        # Sino 6.16 (AC05.3): com o fechamento, a data da compra sugere a fatura; a escolha continua da pessoa.
+        self.assertIn("É a fatura que decide a cobrança", info.tooltip)
+        self.assertIn("você pode escolher outra", info.tooltip)
         self.assertIsNone(self.por_data(pagina, "f1_primeira_fatura").helper)
         self.assertIsNone(self.por_data(pagina, "f1_data_da_compra").helper)
 

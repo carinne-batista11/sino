@@ -351,8 +351,11 @@ class TestDetalhesE3(TesteTelasE3):
         for esperado in ("Sem compras", "R$ 0,00", "Valor total da fatura", "Categoria", "Cartão de crédito",
                          "Compras relacionadas", "Nenhuma compra em outubro de 2026."):
             self.assertIn(esperado, textos)
-        for ausente in ("Vencimento", "Total pago", "Saldo devedor", "Marcar como paga", "Pagamentos registrados"):
+        for ausente in ("Total pago", "Saldo devedor", "Marcar como paga", "Pagamentos registrados"):
             self.assertNotIn(ausente, textos)
+        # Sino 6.16 (AC05.9): no crédito, Fechamento e Vencimento só PREVISTOS (sem fatura criada nem valores).
+        self.assertIn("Previsto", self.textos(pagina, self.por_data(pagina, "f1_cartao_vencimento_previsto")))
+        self.assertIn("Não informado", self.textos(pagina, self.por_data(pagina, "f1_cartao_fechamento")))
         self.assertIsNotNone(self.por_data(pagina, "f1_adicionar_compra"))
         self.assertIsNotNone(self.por_data(pagina, "f1_excluir_superconta"))
         self.assertIsNone(self.por_data(pagina, "f1_aviso_mes_excluido"))

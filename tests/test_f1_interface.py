@@ -609,8 +609,11 @@ class TestExclusoes(TesteF1Interface):
         self.abrir_detalhes(pagina)
         self.clicar(pagina, self.por_data(pagina, "f1_linha_nao_detalhado"))
         self.assertIsNotNone(self.por_data(pagina, "f1_aviso_detalhar"))
+        # Sino 6.16 (AC06): painel com Fechamento | Vencimento e Valor total | Valor detalhado; as compras não
+        # detalhadas que o Detalhar usa aparecem no efeito na fatura.
         contexto = self.textos(pagina, self.por_data(pagina, "f1_contexto_compra"))
-        self.assertTrue({"Compras não detalhadas", "R$ 260,00"} <= set(contexto))
+        detalhado = f"R$ {supercontas.obter_fatura(self.sc, '2026-09')['detalhado']:.2f}".replace(".", ",")
+        self.assertTrue({"Valor total", "R$ 800,00", "Valor detalhado", detalhado} <= set(contexto))
         self.campo(pagina, "Nome da compra").value = "Feira"
         self.digitar(pagina, self.campo(pagina, "Valor da compra"), "200,00")
         self.configurar_tipo(pagina, "unica")
