@@ -364,6 +364,32 @@ Em resumo:
 
 ---
 
+## 5.58 Compras parceladas da Superconta Em crédito: exclusão integral e primeira fatura [v7 novo, Sino 6.15; altera 5.57 e 5.54]
+
+Fora das entregas E1–E18, como as 6.10 a 6.14. Nasceu de uma ocorrência no uso real (10/12/2026) e foi desenvolvida e
+aprovada em ambiente isolado, só com dados fictícios. O detalhamento está no anexo versionado [sino-6.15.md](sino-6.15.md),
+referência desta seção, que não o repete.
+
+**Situação:** publicada no GitHub em 10/12/2026 (etiqueta `sino-6.15`). Banco sem mudança (v13).
+
+* **P01 — Exclusão integral [altera 5.57, F1-14/D5]:** "Excluir compra parcelada?" exclui todas as parcelas, mesmo em
+  faturas com pagamentos (exceção à D5 só nesta operação), com "Descontar do total" ou "Manter o total", sem opção
+  pré-selecionada, e prévia por fatura. A parcela continua sem exclusão individual. Sem limite pelo valor pago.
+* **P02 — Primeira fatura:** lápis em "Primeira fatura do parcelamento" (Editar compra) e "Alterar primeira fatura": todas
+  as parcelas mudam juntas; os totais informados não mudam (origem → não detalhado; destino → consome o não detalhado ou
+  recusa); estimadas recalculadas; competência inicial recua ou avança; encerramento respeitado. Revoga, para as
+  parceladas, a regra "a fatura não muda depois de registrada".
+* **Pagamentos [altera 5.54]:** Paga com o total pago **igual ou maior** que o valor; saldo nunca negativo; "valor pago
+  excedente" só calculado, sem crédito nem estorno automático. Nas contas comuns o resultado é o mesmo de antes.
+* **Interface:** uma só rolagem nos dois diálogos (AV01), botões no rodapé; identificação "N parcelas de R$ X" (P02-AV01);
+  "Valor pago excedente" nos Detalhes da fatura.
+* **Limitação:** em 320 px, o valor de "Primeira fatura do parcelamento" corta com o "i" e o lápis.
+* **Fora do escopo:** edição do valor total e da quantidade de parcelas, cancelamento parcial pela tela, únicas e
+  recorrentes, parcelamentos comuns, fechamento das faturas, reorganização dos tipos de contas, retirada do parcelamento
+  das contas comuns e recorrência semanal (propostas futuras).
+
+---
+
 # 6. Requisitos Funcionais [v7]
 
 ## 6.1 Requisitos alterados
@@ -431,6 +457,8 @@ Em resumo:
   * Gráfico com o painel único "Gastos por categoria" e a Evolução em largura total.
 
   Detalhes no anexo [sino-6.14.md](sino-6.14.md).
+* **Sino 6.15 (5.58, publicada em 10/12/2026):** diálogos "Excluir compra parcelada?" e "Alterar primeira fatura" (lápis na
+  primeira fatura de Editar compra); "Valor pago excedente" nos Detalhes da fatura. Detalhes no anexo [sino-6.15.md](sino-6.15.md).
 
 ---
 
@@ -1084,6 +1112,7 @@ Legenda:
 
 | Versão | Data | Descrição |
 |---|---|---|
+| 7.0 (revisão) | 10/12/2026 (Sino 6.15) | **Sino 6.15 publicada** no GitHub em 10/12/2026, com a etiqueta anotada `sino-6.15`: exclusão integral da compra parcelada (P01) e alteração da primeira fatura do parcelamento (P02) na Superconta Em crédito; pagamentos com "valor pago excedente" (5.54). Nova seção 5.58 e anexo [sino-6.15.md](sino-6.15.md). Banco sem mudança (v13). |
 | 6.0 | 23/09/2026 – 04/10/2026 | Ver a [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) (preservada sem alterações). |
 | 7.0 (revisão) | 28/11/2026 (publicação da Sino 6.14; I4, I5 e I6) | **Sino 6.14 publicada** no GitHub em 28/11/2026, com a etiqueta anotada `sino-6.14`.<br>• **I4:** 2.825 testes aprovados no commit `043415d`.<br>• **I5:** banco pessoal migrado da v11 para a v13 pela migração assistida (idêntico à I2, 0 divergências) e conferência final aprovada pela autora.<br>• Atualizados 5.57, 9.4, 13.4, 15.1, 15.2 e 15.3, com os registros anteriores preservados.<br>• `docs/paleta_sino.html` com as 32 cores; a página da v6.0 fica preservada em `docs/paleta_sino_v6.0.html`.<br>• Encerramento formal (I7) pendente. Só documentação. |
 | 7.0 (revisão) | 28/11/2026 (Sino 6.14, versão candidata; I3) | **Documentação da Sino 6.14**, versão candidata integrada na branch `integracao/sino-6.14`: ensaios de migração e conferência visual com dados reais aprovados. **Não implantada nem publicada.**<br>• Nova 5.57 e novo anexo versionado [sino-6.14.md](sino-6.14.md): Supercontas Em crédito e À vista, categorias padrão protegidas (regra D03), paleta de 32 cores, M01–M03 e Gráfico GR01–GR04. Os documentos do protótipo, [f1-supercontas-etapa-isolada.md](f1-supercontas-etapa-isolada.md) e [f1-avista.md](f1-avista.md), entram como histórico.<br>• Nova 9.4: migrações v12 e v13, ensaios I2 e volta à versão anterior. 9.1: os Comprovantes passam à **v14** (D3).<br>• 5.48 substituída pelo GR01, com atualização datada; RNF09 sem a exceção da faixa invisível (DF3); seção 8; 13.4 (pendências da 6.14; 6.13 (e) obsoleta; 6.12 (k) e M13 atualizadas); 15.1, 15.2 e 15.3 atualizadas.<br>• D4 da integração encerrada com a regra D03 mantida integralmente. Registros anteriores preservados. Só documentação. |

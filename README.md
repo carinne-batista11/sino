@@ -27,7 +27,7 @@ A **v6.0**, descrita na [ERS v6.0](docs/ERS_Controle_de_Contas_v6.0.md), está *
 - **Detalhes da conta** com emoji e cor da categoria, status ao lado do pagamento e sempre os mesmos campos: valor, vencimento, categoria, parcela ("Parcela 3 de 12"), recorrência e descrição. *Na Sino 6.12 (publicada em 10/11/2026):* "Parcela X de Y" só nas parceladas e "Ocorrência X de Y" nas recorrências.
 - **Gráfico** mensal e anual: total do período, total pago, evolução dos gastos, distribuição por categoria e comparação com o período anterior.
 - **Categorias** com emoji e cor própria: 11 prontas para usar e até 30 por usuário. *Na Sino 6.13 (publicada em 12/11/2026):* 16 prontas para quem se cadastra (quem já tem conta mantém as suas). *Na Sino 6.14 (publicada em 28/11/2026):* mais as categorias padrão protegidas "Cartão de crédito" e "Compras à vista", fora do limite de 30.
-- **Supercontas** *(Sino 6.14, publicada em 28/11/2026)*: **Em crédito**, com uma fatura por mês que agrupa compras únicas, recorrentes e parceladas; e **À vista**, que agrupa despesas já pagas por mês.
+- **Supercontas** *(Sino 6.14, publicada em 28/11/2026)*: **Em crédito**, com uma fatura por mês que agrupa compras únicas, recorrentes e parceladas; e **À vista**, que agrupa despesas já pagas por mês. *Na Sino 6.15 (publicada em 10/12/2026):* exclusão integral da compra parcelada e alteração da primeira fatura do parcelamento.
 - **Ajustes**: nome, e-mail, senha, tema **Claro ou Escuro**, Termos de Uso e Política de Privacidade, sair e **excluir a conta**.
 - **Contas de usuário** com aceite dos Termos, senha mínima de 8 caracteres armazenada com PBKDF2 e confirmação do e-mail por **código** (cadastro, alteração de e-mail e "Esqueci minha senha").
 - **Fechamento seguro**: fechar a janela enquanto um cadastro, uma alteração de e-mail ou uma recuperação de senha é gravado espera o fim da gravação.
@@ -92,6 +92,10 @@ A [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md) é o plano em andamento, divid
   - **Testes:** 2.825 testes automáticos aprovados no protótipo encerrado e na validação final da versão (`043415d`); ensaios de migração e recuperação sobre cópias do banco pessoal aprovados; conferência visual da autora com uma cópia migrada aprovada.
   - **Implantação local (28/11/2026):** banco pessoal da autora migrado para a versão 13 pela migração assistida, com 0 divergências na validação dos dados, e conferência final aprovada pela autora.
   - **Documentação:** [anexo da 6.14](docs/sino-6.14.md); histórico do desenvolvimento em [F1 sobre a 6.13.1](docs/f1-supercontas-etapa-isolada.md) e [F1 À Vista](docs/f1-avista.md). Fora das entregas E1–E18 (5.57 da ERS v7.0).
+- **Sino 6.15** *(publicada no GitHub em 10/12/2026, etiqueta `sino-6.15`; [notas da versão](docs/notas-da-versao.md))*: compras parceladas da Superconta Em crédito.
+  - **O que traz:** exclusão integral da compra parcelada ("Descontar do total" ou "Manter o total", com prévia e pagamentos preservados, inclusive com valor pago acima do total) e alteração da primeira fatura do parcelamento (redistribui todas as parcelas, sem mudar os totais informados).
+  - **Banco de dados:** sem mudança (continua na versão 13).
+  - **Documentação:** [anexo da 6.15](docs/sino-6.15.md); seção 5.58 da ERS v7.0.
 - **E14–E15 pendentes:** preparação e piloto da disponibilização para outras pessoas.
 - **E16–E18 pendentes:** comprovantes em imagem e backup completo.
 - **Faturas (M13):** proposta ainda candidata, sem aprovação.

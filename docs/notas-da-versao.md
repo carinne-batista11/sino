@@ -5,6 +5,30 @@ Política de Privacidade. Regras completas na
 [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) e, para as entregas a partir da
 Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 
+## Sino 6.15 — exclusão integral e primeira fatura das compras parceladas (10/12/2026)
+
+**Publicada no GitHub em 10/12/2026** (etiqueta `sino-6.15`). Banco de dados sem mudança (continua na v13).
+
+**Funcionalidades e telas** (só nas compras parceladas da Superconta Em crédito)
+
+- **Excluir compra parcelada:** a lixeira da parcelada abre "Excluir compra parcelada?" e exclui a compra inteira,
+  mesmo com pagamentos nas faturas. É preciso escolher:
+  - **Descontar do total:** reduz o total das faturas (o valor pago pode ficar acima do total: "valor pago excedente");
+  - **Manter o total:** mantém o total das faturas informadas, e o valor passa a compras não detalhadas.
+
+  A prévia mostra cada fatura afetada (total, pago, saldo, excedente e situação). Os pagamentos e estornos ficam como
+  estão. Uma parcela continua sem exclusão individual.
+- **Alterar primeira fatura:** em Editar compra, o lápis em "Primeira fatura do parcelamento" muda o início do
+  parcelamento e redistribui todas as parcelas, com prévia. Os totais informados não mudam: a parcela que sai vira
+  compra não detalhada e a que entra usa as compras não detalhadas (sem espaço, nada é gravado). A data da compra, os
+  valores, a numeração e os pagamentos não mudam.
+- **Detalhes da fatura:** "Valor pago excedente" abaixo do total pago, quando houver.
+- **Pagamentos:** uma conta fica Paga com o total pago igual ou maior que o valor; o saldo nunca é negativo.
+
+**Limitação:** em 320 px, o valor do campo "Primeira fatura do parcelamento" corta, como os demais campos com dois ícones.
+
+Detalhes no anexo [sino-6.15.md](sino-6.15.md) e na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md), seção 5.58.
+
 ## Sino 6.14 — Supercontas, categorias padrão e Gráfico (28/11/2026)
 
 **Publicada no GitHub em 28/11/2026** (etiqueta `sino-6.14`).
