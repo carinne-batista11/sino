@@ -8,6 +8,8 @@ Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 ## Sino 6.15 — exclusão integral e primeira fatura das compras parceladas (10/12/2026)
 
 **Publicada no GitHub em 10/12/2026** (etiqueta `sino-6.15`). Banco de dados sem mudança (continua na v13).
+- **Validação final:** 2.939 testes aprovados.
+- **Implantação local:** cópia de recuperação do banco pessoal conferida antes; o banco abriu sem alteração.
 
 **Funcionalidades e telas** (só nas compras parceladas da Superconta Em crédito)
 

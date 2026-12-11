@@ -160,7 +160,13 @@ larguras.
 
 ### 6.1 Resultado final
 
-(registrado na publicação)
+- **Suíte completa da versão final: 2.939 testes aprovados**, sem falhas nem erros, em cerca de 3.595 s, num clone
+  descartável, em sandbox sem rede e só com bancos temporários. O código publicado difere desse commit só em dois
+  comentários e nos dados fictícios do caso de 10/12 em dois arquivos de teste, cujos 78 testes foram executados de
+  novo e aprovados.
+- Na execução anterior (P02, 2.934 testes), uma única falha intermitente que já existia: `test_producao_segredos`
+  confere que o valor "v1" não aparece na saída, e o nome aleatório da pasta temporária continha "v1". O teste passou
+  nas três repetições isoladas e na suíte final; nem ele nem a ferramenta foram alterados. Registrado, sem correção.
 
 ## 7. Banco de dados, atualização e recuperação
 
@@ -172,9 +178,16 @@ larguras.
   6.14 só considera Paga com pago igual ao total. Para voltar sem esse efeito, restaurar a cópia feita antes da
   atualização (o que for registrado na 6.15 depois dela não é preservado).
 
-### 7.1 Implantação local
+### 7.1 Implantação local (10/12/2026)
 
-(registrada na publicação)
+1. Sino fechado; sem arquivos `-wal`, `-shm` nem `-journal`.
+2. Cópia exata do banco pessoal num diretório novo de recuperação (permissão 700, cópia somente leitura), com o
+   SHA-256 e o procedimento de restauração ao lado. A cópia foi conferida: SHA idêntico ao do original, v13,
+   `integrity_check` ok e `foreign_key_check` sem problemas. As cópias anteriores foram preservadas.
+3. Código atualizado na `main` (dois commits sobre a `sino-6.14`, com a árvore idêntica à versão validada).
+4. Sino 6.15 aberto pelo procedimento habitual (`.venv/bin/python backend/main.py`, configuração de produção do
+   serviço de códigos): o banco foi reconhecido como v13 e **não foi alterado** na abertura (SHA idêntico ao da
+   cópia), com `integrity_check` ok. Nenhum lançamento foi editado, excluído ou pago nesta implantação.
 
 ## 8. Limitações conhecidas
 

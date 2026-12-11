@@ -95,6 +95,7 @@ A [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md) é o plano em andamento, divid
 - **Sino 6.15** *(publicada no GitHub em 10/12/2026, etiqueta `sino-6.15`; [notas da versão](docs/notas-da-versao.md))*: compras parceladas da Superconta Em crédito.
   - **O que traz:** exclusão integral da compra parcelada ("Descontar do total" ou "Manter o total", com prévia e pagamentos preservados, inclusive com valor pago acima do total) e alteração da primeira fatura do parcelamento (redistribui todas as parcelas, sem mudar os totais informados).
   - **Banco de dados:** sem mudança (continua na versão 13).
+  - **Testes:** 2.939 testes automáticos aprovados.
   - **Documentação:** [anexo da 6.15](docs/sino-6.15.md); seção 5.58 da ERS v7.0.
 - **E14–E15 pendentes:** preparação e piloto da disponibilização para outras pessoas.
 - **E16–E18 pendentes:** comprovantes em imagem e backup completo.
