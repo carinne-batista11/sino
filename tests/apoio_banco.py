@@ -187,10 +187,26 @@ class TesteComBancoTemporario(unittest.TestCase):
         return linhas[0][0]
 
 
+def remover_objetos_v14(executar):
+    """Sino 6.16 (v14): o banco dos testes nasce v14; para montar um banco v13, tira as cinco colunas
+    do fechamento (DROP COLUMN, na ordem inversa) e volta o user_version para 13."""
+    conexao = _conectar_original(db.NOME_DO_BANCO)
+    try:
+        existentes = {(tabela, linha[1]) for tabela in {t for t, _, _, _ in db.COLUNAS_V14}
+                      for linha in conexao.execute(f"PRAGMA table_info({tabela})").fetchall()}
+    finally:
+        conexao.close()
+    for tabela, coluna, _, _ in reversed(db.COLUNAS_V14):
+        if (tabela, coluna) in existentes:
+            executar(f"ALTER TABLE {tabela} DROP COLUMN {coluna}")
+    executar(f"PRAGMA user_version = {db.VERSAO_SCHEMA_V13}")
+
+
 def remover_objetos_v13(executar):
-    """F1 À Vista (v13): o banco dos testes nasce v13; para montar um banco v12, tira os objetos
-    da v13 (gatilho, tabela, índice e as cinco colunas), na ordem que o SQLite exige para
+    """F1 À Vista (v13): para montar um banco v12, tira antes os objetos da v14 (Sino 6.16) e depois
+    os da v13 (gatilho, tabela, índice e as cinco colunas), na ordem que o SQLite exige para
     DROP COLUMN (sem gatilho nem índice que use a coluna)."""
+    remover_objetos_v14(executar)
     executar(f"DROP TRIGGER IF EXISTS {db.GATILHO_F1_MODALIDADE}")
     executar(f"DROP TABLE IF EXISTS {db.TABELA_F1_COMPETENCIAS_EXCLUIDAS}")
     executar(f"DROP INDEX IF EXISTS {db.INDICE_CATEGORIAS_CHAVE}")

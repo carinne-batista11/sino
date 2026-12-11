@@ -337,7 +337,7 @@ class TestPagamentosDaFatura(TesteSimplificacao):
     def test_schema_oficial_continua_valido(self):
         supercontas.registrar_pagamento_da_fatura(self.nubank, "2026-09", 100, descricao="Teste")
         self.assertTrue(db.validar_schema_atual(db.NOME_DO_BANCO)["ok"])
-        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 13)  # F1-01: v12; F1 À Vista: v13
+        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 14)  # F1-01: v12; F1 À Vista: v13; 6.16: v14
 
 
 # ======================================================================

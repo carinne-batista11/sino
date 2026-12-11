@@ -94,9 +94,9 @@ class BaseV11(TesteComBancoTemporario):
 
 class TestBancoNovo(BaseV11):
     def test_nasce_v11_com_as_tabelas_vazias(self):
-        # F1: o banco novo nasce no schema atual -- v13 desde a F1 À Vista --, com as tabelas da v11 iguais.
-        self.assertEqual(self.versao(), 13)
-        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, 13)
+        # F1: o banco novo nasce no schema atual -- v14 desde a Sino 6.16 --, com as tabelas da v11 iguais.
+        self.assertEqual(self.versao(), 14)
+        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, 14)
         self.assertIn(11, db.VERSOES_SUPORTADAS)
         self.assertEqual(self.estados(), {tabela: "valida" for tabela in V11})
         for tabela in V11:
@@ -194,7 +194,7 @@ class TestMigracao(BaseV11):
         self.assert_recusado(db.SchemaV11IncompativelError, "precisa passar pela migração v10")
 
     def test_versao_futura_e_recusada(self):
-        self.executar("PRAGMA user_version = 14")  # F1: a v12 e a v13 passaram a ser conhecidas
+        self.executar("PRAGMA user_version = 15")  # F1: a v12 e a v13 passaram a ser conhecidas; 6.16: a v14
         self.assert_recusado(db.VersaoDeBancoNaoSuportadaError, "14")
 
     def test_v10_com_tabela_da_v11_ja_existente_e_recusado(self):

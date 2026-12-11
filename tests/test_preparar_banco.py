@@ -61,11 +61,12 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         self.criar_v10_populado()
         db.migrar_schema_v11(self.caminho_v5)
         db.migrar_schema_v12(self.caminho_v5)
-        db.migrar_schema_v13(self.caminho_v5)  # F1 À Vista: o schema atual é a v13
+        db.migrar_schema_v13(self.caminho_v5)  # F1 À Vista
+        db.migrar_schema_v14(self.caminho_v5)  # Sino 6.16: o schema atual é a v14
 
     SEM_MIGRACAO = {"migracao": None, "migracao_v7": None, "migracao_v8": None, "migracao_v9": None,
                     "migracao_v10": None, "migracao_v11": None, "migracao_v12": None,
-                    "migracao_v13": None}
+                    "migracao_v13": None, "migracao_v14": None}
 
     # ------------------------------------------------------------------
     #  Os três cenários normais
@@ -76,7 +77,7 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         resultado = db.preparar_banco()
 
         self.assertEqual(resultado, {"situacao": "criado", **self.SEM_MIGRACAO})
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
         self.assertTrue(db.validar_schema_atual(self.caminho_v5)["ok"])
         self.assertEqual(self.backups(), [])
 
@@ -86,7 +87,7 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         resultado = db.preparar_banco()
 
         self.assertEqual(resultado["situacao"], "criado")
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
         self.assertEqual(self.backups(), [])
 
     def test_banco_v5_e_migrado_com_backup_e_dados_preservados(self):
@@ -100,11 +101,11 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         self.assertEqual(resultado["situacao"], "migrado")
         # cadeia v5 -> v6 -> v7 -> v8 -> v9 -> v10 -> v11 (Sino 6.12): seis transações, seis backups
         chaves = ("migracao", "migracao_v7", "migracao_v8", "migracao_v9", "migracao_v10", "migracao_v11",
-                  "migracao_v12", "migracao_v13")  # F1: + v12; F1 À Vista: + v13
+                  "migracao_v12", "migracao_v13", "migracao_v14")  # F1: + v12; F1 À Vista: + v13; 6.16: + v14
         for chave in chaves:
             self.assertTrue(resultado[chave]["executado"], chave)
         self.assertEqual(self.backups(), sorted(os.path.basename(resultado[chave]["backup"]) for chave in chaves))
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
         self.assertEqual(self.dados_v5(self.caminho_v5), dados_antes)
         self.assertTrue(db.validar_schema_atual(self.caminho_v5)["ok"])
         # Aceites anteriores ao versionamento: nenhuma versão é atribuída (5.53).
@@ -124,9 +125,9 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         self.assertEqual(self.backups(), sorted(backups_v6 + [
             os.path.basename(resultado[chave]["backup"])
             for chave in ("migracao_v7", "migracao_v8", "migracao_v9", "migracao_v10", "migracao_v11",
-                          "migracao_v12", "migracao_v13")
+                          "migracao_v12", "migracao_v13", "migracao_v14")
         ]))
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
         self.assertEqual(self.dados_v5(self.caminho_v5), dados_antes)
 
     def test_banco_v7_recebe_a_v8_a_v9_e_a_v10(self):
@@ -145,9 +146,9 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         self.assertEqual(self.backups(), sorted(backups_antes + [
             os.path.basename(resultado[chave]["backup"])
             for chave in ("migracao_v8", "migracao_v9", "migracao_v10", "migracao_v11", "migracao_v12",
-                          "migracao_v13")
+                          "migracao_v13", "migracao_v14")
         ]))
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
         self.assertEqual(self.dados_v5(self.caminho_v5), dados_antes)
 
     def test_banco_v8_recebe_a_v9_e_a_v10(self):
@@ -165,9 +166,10 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         self.assertTrue(resultado["migracao_v10"]["executado"])
         self.assertEqual(self.backups(), sorted(backups_antes + [
             os.path.basename(resultado[chave]["backup"])
-            for chave in ("migracao_v9", "migracao_v10", "migracao_v11", "migracao_v12", "migracao_v13")
+            for chave in ("migracao_v9", "migracao_v10", "migracao_v11", "migracao_v12", "migracao_v13",
+                          "migracao_v14")
         ]))
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
         self.assertEqual(self.dados_v5(self.caminho_v5), dados_antes)
 
     def test_banco_v9_recebe_so_a_migracao_v10(self):
@@ -185,8 +187,9 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         self.assertTrue(resultado["migracao_v11"]["executado"])  # Sino 6.12
         self.assertEqual(self.backups(), sorted(backups_antes + [
             os.path.basename(resultado[chave]["backup"]) for chave in ("migracao_v10", "migracao_v11",
-                                                                      "migracao_v12", "migracao_v13")]))
-        self.assert_schema_v13(self.caminho_v5)
+                                                                      "migracao_v12", "migracao_v13",
+                                                                      "migracao_v14")]))
+        self.assert_schema_v14(self.caminho_v5)
         self.assertEqual(self.dados_v5(self.caminho_v5), dados_antes)
 
     def test_banco_v10_nao_e_alterado_nem_recebe_backup(self):
@@ -202,11 +205,13 @@ class TestePrepararBanco(AuxiliaresBancoV6):
                 mock.patch.object(db, "migrar_schema_v11", wraps=db.migrar_schema_v11) as migrar_v11, \
                 mock.patch.object(db, "migrar_schema_v12", wraps=db.migrar_schema_v12) as migrar_v12, \
                 mock.patch.object(db, "migrar_schema_v13", wraps=db.migrar_schema_v13) as migrar_v13, \
+                mock.patch.object(db, "migrar_schema_v14", wraps=db.migrar_schema_v14) as migrar_v14, \
                 mock.patch.object(db, "criar_tabelas", wraps=db.criar_tabelas) as criar_tabelas:
             resultado = db.preparar_banco()
 
         self.assertEqual(resultado, {"situacao": "atual", **self.SEM_MIGRACAO})
-        for migrar in (migrar_v6, migrar_v7, migrar_v8, migrar_v9, migrar_v10, migrar_v11, migrar_v12, migrar_v13):
+        for migrar in (migrar_v6, migrar_v7, migrar_v8, migrar_v9, migrar_v10, migrar_v11, migrar_v12, migrar_v13,
+                       migrar_v14):
             migrar.assert_not_called()  # nem o lock de escrita das migrações é pedido
         criar_tabelas.assert_not_called()
         self.assertEqual(self.estado(), estado_antes)
@@ -220,7 +225,7 @@ class TestePrepararBanco(AuxiliaresBancoV6):
             self.assertEqual(db.preparar_banco(), {"situacao": "atual", **self.SEM_MIGRACAO})
 
         self.assertEqual(self.estado(), estado_depois_da_migracao)
-        self.assertEqual(len(self.backups()), 8)  # v6 a v11 (Sino 6.12) + v12 (F1) + v13 (F1 À Vista)
+        self.assertEqual(len(self.backups()), 9)  # v6 a v11 (Sino 6.12) + v12 (F1) + v13 (F1 À Vista) + v14 (6.16)
 
     def test_falha_na_v7_deixa_o_banco_em_v6_e_a_proxima_inicializacao_retoma(self):
         self.criar_v5()
@@ -251,7 +256,7 @@ class TestePrepararBanco(AuxiliaresBancoV6):
         resultado = db.preparar_banco()
         self.assertEqual(resultado["situacao"], "migrado")
         self.assertIsNone(resultado["migracao"])
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
 
     # ------------------------------------------------------------------
     #  Falhas: nada é alterado e a exceção chega a quem chamou
@@ -482,7 +487,7 @@ class TesteInicializacaoInterface(AuxiliaresBancoV6):
         pagina = self.pagina_falsa()
         with mock.patch.object(db, "NOME_DO_BANCO", self.caminho_v5):
             main.main(pagina)
-        self.assert_schema_v13(self.caminho_v5)
+        self.assert_schema_v14(self.caminho_v5)
         self.assertIn("Bem-vindo de volta", [t for c in pagina.controls for t in self.textos(c)])
 
 

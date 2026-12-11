@@ -438,7 +438,7 @@ class TestExclusaoEIntegridade(TesteSupercontas):
         self.pagar_parcial("2026-09", 50.0)
         self.assertEqual(self.consultar("PRAGMA foreign_key_check"), [])
         self.assertEqual(self.consultar("PRAGMA integrity_check"), [("ok",)])
-        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 13)  # F1-01: v12; F1 À Vista: v13
+        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 14)  # F1-01: v12; F1 À Vista: v13; 6.16: v14
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
     def test_garantir_tabelas_e_idempotente(self):
@@ -958,7 +958,9 @@ class TestPagamentosDaFatura(TesteSupercontas):
 
     def test_sem_segundo_mecanismo_financeiro(self):
         colunas = {linha[1] for linha in self.consultar("PRAGMA table_info(f1_faturas)")}
-        self.assertEqual(colunas, {"conta_id", "superconta_id", "competencia", "total_informado"})
+        # Sino 6.16: + as datas de fechamento (só calendário; nenhum valor ou pagamento).
+        self.assertEqual(colunas, {"conta_id", "superconta_id", "competencia", "total_informado",
+                                   "data_fechamento", "fechamento_ajustado"})
         self.assertFalse(hasattr(supercontas, "pagar_fatura"))
         self.assertFalse(hasattr(supercontas, "desmarcar_pagamento"))
 

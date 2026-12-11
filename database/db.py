@@ -476,6 +476,7 @@ def _criar_tabelas_v6(cursor, banco_novo):
         _criar_tabelas_v11(cursor)
         _criar_tabelas_v12(cursor)
         _aplicar_v13(cursor)  # banco novo: o mesmo DDL que a migração v12 -> v13 grava
+        _aplicar_v14(cursor)  # Sino 6.16: o mesmo DDL que a migração v13 -> v14 grava
         cursor.execute(f"PRAGMA user_version = {VERSAO_SCHEMA_ATUAL};")
 
 
@@ -889,7 +890,8 @@ VERSAO_SCHEMA_V10 = 10
 VERSAO_SCHEMA_V11 = 11  # Sino 6.12: parcelamentos, séries variáveis e valores pendentes
 VERSAO_SCHEMA_V12 = 12  # F1: Supercontas (F1-01; Comprovantes passam à v13 ou posterior)
 VERSAO_SCHEMA_V13 = 13  # F1 À Vista (E1, 25/11/2026): modalidades, permanência e categorias padrão
-VERSAO_SCHEMA_ATUAL = VERSAO_SCHEMA_V13
+VERSAO_SCHEMA_V14 = 14  # Sino 6.16: fechamento das faturas de crédito (Comprovantes passam à v15)
+VERSAO_SCHEMA_ATUAL = VERSAO_SCHEMA_V14
 TABELA_PAGAMENTOS = "pp_pagamentos"
 TIPOS_PAGAMENTO = ("parcial", "saldo", "integral")
 DDL_PAGAMENTOS = """
@@ -918,7 +920,8 @@ COLUNAS_PAGAMENTOS = (
 # user_version que esta versão do app sabe tratar: 0 (bancos anteriores ao
 # controle de versão, validados estruturalmente como v5), 6, 7, 8, 9 e 10.
 VERSOES_SUPORTADAS = (0, VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8, VERSAO_SCHEMA_V9,
-                      VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13)
+                      VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13,
+                      VERSAO_SCHEMA_V14)
 
 
 class ColisaoDeEmailError(RuntimeError):
@@ -1193,7 +1196,7 @@ def _verificar_schema_v6(cursor):
         and resultado["indice_email_ci"] == "valido"
         and resultado["user_version"] in (VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8,
                                           VERSAO_SCHEMA_V9, VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11,
-                                          VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13)
+                                          VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13, VERSAO_SCHEMA_V14)
         and resultado["integridade"] == ["ok"]
         and not resultado["violacoes_fk"]
     )
@@ -1370,7 +1373,8 @@ class BancoNaoPreparadoError(RuntimeError):
             versoes_aceitas = (validacao.get("versao_esperada", VERSAO_SCHEMA_V7),)
         else:
             versoes_aceitas = (VERSAO_SCHEMA_V6, VERSAO_SCHEMA_V7, VERSAO_SCHEMA_V8, VERSAO_SCHEMA_V9,
-                               VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13)
+                               VERSAO_SCHEMA_V10, VERSAO_SCHEMA_V11, VERSAO_SCHEMA_V12, VERSAO_SCHEMA_V13,
+                               VERSAO_SCHEMA_V14)
         if validacao.get("user_version") not in versoes_aceitas:
             falhas.append("user_version")
         if v8 and validacao.get("tabela_autorizacoes") != "valida":
@@ -1616,7 +1620,7 @@ def validar_schema_atual(caminho_banco=None):
         raise FileNotFoundError(f"Banco não encontrado: {caminho_banco}")
     conexao = sqlite3.connect(caminho_banco)
     try:
-        return _verificar_schema_v13(conexao.cursor())
+        return _verificar_schema_v14(conexao.cursor())
     finally:
         conexao.close()
 
@@ -2614,7 +2618,8 @@ def _estados_v12(cursor, versao=None):
     tabelas da v12 são esperadas com as colunas e o gatilho da v13 (ALTER TABLE muda o DDL gravado)."""
     if versao is None:
         versao = cursor.execute("PRAGMA user_version").fetchone()[0]
-    objetos = OBJETOS_V12_NA_V13 if versao >= VERSAO_SCHEMA_V13 else OBJETOS_V12
+    objetos = (OBJETOS_V12_NA_V14 if versao >= VERSAO_SCHEMA_V14 else
+               OBJETOS_V12_NA_V13 if versao >= VERSAO_SCHEMA_V13 else OBJETOS_V12)
     estados = {tabela: _estado_tabela_v12(cursor, tabela, objetos) for tabela in DDL_V12}
     estados[GATILHO_F1_CONTAS] = _estado_gatilho_f1_contas(cursor)
     return estados
@@ -3106,6 +3111,205 @@ def migrar_schema_v13(caminho_banco=None):
     return {"executado": True, "backup": caminho_backup}
 
 
+# ------------------------------------------------------------------
+#  Schema v14 (Sino 6.16): fechamento das faturas das supercontas de crédito.
+#    * f1_supercontas: `dia_fechamento` (1-31) e `fechamento_mes_anterior` (0 = o fechamento cai no
+#      mesmo mês do vencimento; 1 = no mês anterior) formam o fechamento PADRÃO; `fechamento_desde`
+#      é a competência a partir da qual o padrão vale (as anteriores ficam sem data: nenhuma data
+#      histórica fictícia). Os três vazios = sem fechamento padrão (o comportamento da 6.15);
+#    * f1_faturas: `data_fechamento` (AAAA-MM-DD, vazia = não informado) é a data de referência de
+#      cada fatura, gravada como o vencimento; `fechamento_ajustado` = 1 marca um ajuste individual,
+#      que uma mudança do padrão não sobrescreve.
+#  Só informação de calendário: nenhuma conta, compra, valor ou pagamento muda. Aditiva; as
+#  supercontas existentes ficam sem fechamento. Os Comprovantes, antes reservados à v14, passam à v15.
+# ------------------------------------------------------------------
+COLUNAS_V14 = (
+    (TABELA_F1_SUPERCONTAS, "dia_fechamento", "INTEGER CHECK (dia_fechamento BETWEEN 1 AND 31)",
+     ("INTEGER", 0, None)),
+    (TABELA_F1_SUPERCONTAS, "fechamento_mes_anterior",
+     "INTEGER CHECK (fechamento_mes_anterior IN (0, 1))", ("INTEGER", 0, None)),
+    (TABELA_F1_SUPERCONTAS, "fechamento_desde", "TEXT", ("TEXT", 0, None)),
+    (TABELA_F1_FATURAS, "data_fechamento", "TEXT", ("TEXT", 0, None)),
+    (TABELA_F1_FATURAS, "fechamento_ajustado",
+     "INTEGER NOT NULL DEFAULT 0 CHECK (fechamento_ajustado IN (0, 1))", ("INTEGER", 1, "0")),
+)
+
+
+def _ddl_com_colunas(ddl, tabela, colunas):
+    """O DDL que o SQLite grava depois de ALTER TABLE ADD COLUMN: as definições novas entram depois da
+    última coluna -- antes das restrições de tabela (UNIQUE, PRIMARY KEY, FOREIGN KEY, CHECK, CONSTRAINT),
+    quando houver (conferido em `f1_faturas`, que termina em UNIQUE); sem elas, antes do ")" final."""
+    base = ddl.rstrip()
+    if not base.endswith(")"):
+        raise ValueError(f"DDL inesperado para {tabela}")
+    acrescimos = "".join(f", {coluna} {definicao}" for t, coluna, definicao, _ in colunas if t == tabela)
+    restricao = re.search(r",\s*(UNIQUE|PRIMARY\s+KEY|FOREIGN\s+KEY|CHECK|CONSTRAINT)\s*\(?", base[:-1])
+    if restricao is None:
+        return base[:-1] + acrescimos + ")"
+    return base[:restricao.start()] + acrescimos + base[restricao.start():]
+
+
+# Num banco v14, f1_supercontas e f1_faturas têm o DDL com as colunas da v14 depois das da v13.
+OBJETOS_V12_NA_V14 = {tabela: dict(objetos) for tabela, objetos in OBJETOS_V12_NA_V13.items()}
+for _tabela in (TABELA_F1_SUPERCONTAS, TABELA_F1_FATURAS):
+    OBJETOS_V12_NA_V14[_tabela][("table", _tabela)] = _ddl_com_colunas(
+        OBJETOS_V12_NA_V13[_tabela][("table", _tabela)], _tabela, COLUNAS_V14)
+
+
+class SchemaV14IncompativelError(RuntimeError):
+    def __init__(self, problemas):
+        self.problemas = problemas
+        super().__init__("Banco incompatível com a migração v14 (fechamento das faturas): " + "; ".join(problemas))
+
+
+def _aplicar_v14(cursor):
+    """As cinco colunas da v14, no cursor de quem chama (banco novo ou migração)."""
+    for tabela, coluna, definicao, _ in COLUNAS_V14:
+        cursor.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {definicao}")
+
+
+def _estados_v14(cursor):
+    return {f"{tabela}.{coluna}": _estado_coluna_v6(cursor, tabela, coluna, esperado)
+            for tabela, coluna, _, esperado in COLUNAS_V14}
+
+
+def _nao_e_data(coluna):
+    """Condição SQL: `coluna` não é uma data AAAA-MM-DD válida (inclusive NULL)."""
+    return (f"(typeof({coluna}) != 'text' OR {coluna} NOT GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]' "
+            f"OR date({coluna}) IS NOT {coluna})")
+
+
+def _dados_v14_invalidos(cursor):
+    """Linhas contra as regras da v14: o fechamento padrão completo (dia, mês anterior e competência
+    inicial dele) ou vazio, só em crédito; data de fechamento de fatura válida, só em crédito, antes
+    do vencimento da própria fatura e no mesmo mês dele ou no anterior."""
+    consultas = (
+        f"""SELECT COUNT(*) FROM f1_supercontas
+            WHERE (dia_fechamento IS NULL) != (fechamento_mes_anterior IS NULL)
+               OR (dia_fechamento IS NULL) != (fechamento_desde IS NULL)
+               OR (fechamento_desde IS NOT NULL AND {_nao_e_competencia('fechamento_desde')})
+               OR (dia_fechamento IS NOT NULL AND modalidade != 'credito')""",
+        f"""SELECT COUNT(*) FROM f1_faturas f JOIN f1_supercontas s ON s.id = f.superconta_id
+            JOIN contas c ON c.id = f.conta_id
+            WHERE f.data_fechamento IS NOT NULL
+              AND ({_nao_e_data('f.data_fechamento')} OR s.modalidade != 'credito'
+                   OR f.data_fechamento >= c.data_vencimento
+                   OR f.data_fechamento < date(c.data_vencimento, 'start of month', '-1 month'))""",
+    )
+    return sum(cursor.execute(sql).fetchone()[0] for sql in consultas)
+
+
+def _verificar_schema_v14(cursor, versao_esperada=VERSAO_SCHEMA_V14):
+    """Checagens da v13 (com as tabelas da v12 no DDL da v14) + as colunas da v14 e os dados nas regras."""
+    resultado = _verificar_schema_v13(cursor, versao_esperada=versao_esperada)
+    resultado["objetos_v14"] = _estados_v14(cursor)
+    validos = all(estado == "valida" for estado in resultado["objetos_v14"].values())
+    consultaveis = validos and all(estado == "valida" for estado in resultado["tabelas_v12"].values())
+    resultado["dados_v14_invalidos"] = _dados_v14_invalidos(cursor) if consultaveis else None
+    resultado["ok"] = resultado["ok"] and validos and resultado["dados_v14_invalidos"] == 0
+    return resultado
+
+
+def _todas_as_linhas(cursor, colunas_por_tabela=None):
+    """{tabela: linhas} de todas as tabelas do usuário; `colunas_por_tabela` limita as colunas lidas."""
+    tabelas = [t for (t,) in cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    dados = {}
+    for tabela in tabelas:
+        colunas = (colunas_por_tabela or {}).get(tabela) or [
+            linha[1] for linha in cursor.execute(f"PRAGMA table_info({tabela})")]
+        dados[tabela] = cursor.execute(f"SELECT {', '.join(colunas)} FROM {tabela} ORDER BY 1").fetchall()
+    return dados
+
+
+def migrar_schema_v14(caminho_banco=None):
+    """
+    Migração v13 -> v14 (Sino 6.16, fechamento das faturas). Aditiva: as cinco colunas de COLUNAS_V14,
+    todas vazias (e `fechamento_ajustado` = 0). Nenhuma linha de nenhuma tabela muda.
+
+    Mesmo roteiro da v13, dentro de `BEGIN IMMEDIATE`. Antes de qualquer escrita e sem backup:
+      * `user_version` não suportada (VersaoDeBancoNaoSuportadaError) ou anterior à 13
+        (SchemaV14IncompativelError -- a v13 vem antes);
+      * banco v14: colunas exatas e dados válidos; senão SchemaV14IncompativelError (ou
+        BancoNaoPreparadoError). Íntegro: {"executado": False, "motivo": "já migrado"};
+      * banco v13 com alguma coluna da v14 já existente: recusado; que não passa na própria
+        validação: BancoNaoPreparadoError.
+    Depois: backup com integrity_check, as colunas, `user_version = 14`, validação (schema v14, todas as
+    linhas de antes idênticas nas colunas de antes, colunas novas vazias) e COMMIT. Qualquer falha
+    reverte tudo; o backup, se já criado, permanece. Retorna {"executado": True, "backup": caminho}.
+    """
+    caminho_banco = caminho_banco or NOME_DO_BANCO
+    if not os.path.exists(caminho_banco):
+        raise FileNotFoundError(f"Banco não encontrado: {caminho_banco}")
+
+    conexao = sqlite3.connect(caminho_banco)
+    caminho_backup = None
+    try:
+        conexao.isolation_level = None
+        cursor = conexao.cursor()
+        cursor.execute("BEGIN IMMEDIATE;")
+
+        versao = _exigir_versao_suportada(cursor)
+        if versao < VERSAO_SCHEMA_V13:
+            raise SchemaV14IncompativelError(
+                [f"user_version {versao}: o banco precisa passar pela migração v13 antes da v14"])
+
+        if versao >= VERSAO_SCHEMA_V14:
+            verificacao = _verificar_schema_v14(cursor, versao_esperada=versao)
+            problemas = [f"{nome} {estado}" for nome, estado in
+                         {**verificacao["tabelas_v12"], **verificacao["objetos_v13"],
+                          **verificacao["objetos_v14"]}.items() if estado != "valida"]
+            if problemas:
+                raise SchemaV14IncompativelError([f"banco v{versao} com " + ", ".join(problemas)])
+            if verificacao["dados_v14_invalidos"]:
+                raise SchemaV14IncompativelError(
+                    [f"{verificacao['dados_v14_invalidos']} registro(s) da v14 fora das regras"])
+            if not verificacao["ok"]:
+                raise BancoNaoPreparadoError(verificacao)
+            cursor.execute("ROLLBACK;")
+            return {"executado": False, "motivo": "já migrado", "backup": None}
+
+        existentes = [f"{tabela}.{coluna}" for tabela, coluna, _, _ in COLUNAS_V14
+                      if _coluna_existe(cursor, tabela, coluna)]
+        if existentes:
+            raise SchemaV14IncompativelError([f"banco v{versao} já tem {', '.join(existentes)}"])
+        validacao_v13 = _verificar_schema_v13(cursor)
+        if not validacao_v13["ok"]:
+            raise BancoNaoPreparadoError(validacao_v13)
+
+        caminho_backup = criar_backup(caminho_banco, rotulo="v14")
+        if not _verificar_integridade_backup(caminho_backup):
+            raise RuntimeError(
+                f"Backup pré-migração v14 falhou no integrity_check ({caminho_backup}); migração abortada.")
+
+        colunas_antes = {tabela: [linha[1] for linha in cursor.execute(f"PRAGMA table_info({tabela})")]
+                         for (tabela,) in cursor.execute(
+                             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                         ).fetchall()}
+        dados_antes = _todas_as_linhas(cursor)
+
+        _aplicar_v14(cursor)
+        cursor.execute(f"PRAGMA user_version = {VERSAO_SCHEMA_V14};")
+
+        novas_vazias = cursor.execute(
+            "SELECT (SELECT COUNT(*) FROM f1_supercontas WHERE dia_fechamento IS NOT NULL"
+            " OR fechamento_mes_anterior IS NOT NULL OR fechamento_desde IS NOT NULL)"
+            " + (SELECT COUNT(*) FROM f1_faturas WHERE data_fechamento IS NOT NULL OR fechamento_ajustado != 0)"
+        ).fetchone()[0] == 0
+        verificacao = _verificar_schema_v14(cursor)
+        if not verificacao["ok"] or _todas_as_linhas(cursor, colunas_antes) != dados_antes or not novas_vazias:
+            raise RuntimeError("Validação pós-migração v14 falhou; alterações revertidas.")
+
+        cursor.execute("COMMIT;")
+    except BaseException:
+        _reverter_transacao(conexao)
+        raise
+    finally:
+        conexao.close()
+
+    return {"executado": True, "backup": caminho_backup}
+
+
 def _banco_existente_vazio(caminho_banco):
     """
     Só leitura. Recusa `user_version` não suportada (VersaoDeBancoNaoSuportadaError)
@@ -3153,14 +3357,14 @@ def preparar_banco():
     """
     caminho_banco = NOME_DO_BANCO
     migracao_v6 = migracao_v7 = migracao_v8 = migracao_v9 = migracao_v10 = migracao_v11 = None
-    migracao_v12 = migracao_v13 = None
+    migracao_v12 = migracao_v13 = migracao_v14 = None
     if not os.path.exists(caminho_banco) or _banco_existente_vazio(caminho_banco):
         criar_tabelas()
         situacao = "criado"
     elif validar_schema_atual(caminho_banco)["ok"]:
         return {"situacao": "atual", "migracao": None, "migracao_v7": None, "migracao_v8": None,
                 "migracao_v9": None, "migracao_v10": None, "migracao_v11": None, "migracao_v12": None,
-                "migracao_v13": None}
+                "migracao_v13": None, "migracao_v14": None}
     else:
         if not validar_migracao_v6(caminho_banco)["ok"]:
             migracao_v6 = migrar_schema_v6(caminho_banco)
@@ -3171,9 +3375,10 @@ def preparar_banco():
         migracao_v11 = migrar_schema_v11(caminho_banco)
         migracao_v12 = migrar_schema_v12(caminho_banco)
         migracao_v13 = migrar_schema_v13(caminho_banco)
+        migracao_v14 = migrar_schema_v14(caminho_banco)
         executou = any(m is not None and m["executado"]
                        for m in (migracao_v6, migracao_v7, migracao_v8, migracao_v9, migracao_v10, migracao_v11,
-                                migracao_v12, migracao_v13))
+                                migracao_v12, migracao_v13, migracao_v14))
         situacao = "migrado" if executou else "atual"
 
     validacao = validar_schema_atual(caminho_banco)
@@ -3181,7 +3386,8 @@ def preparar_banco():
         raise BancoNaoPreparadoError(validacao)
     return {"situacao": situacao, "migracao": migracao_v6, "migracao_v7": migracao_v7,
             "migracao_v8": migracao_v8, "migracao_v9": migracao_v9, "migracao_v10": migracao_v10,
-            "migracao_v11": migracao_v11, "migracao_v12": migracao_v12, "migracao_v13": migracao_v13}
+            "migracao_v11": migracao_v11, "migracao_v12": migracao_v12, "migracao_v13": migracao_v13,
+            "migracao_v14": migracao_v14}
 
 
 # RNF05: PBKDF2-HMAC-SHA256 (stdlib, sem dependência nova) com salt aleatório

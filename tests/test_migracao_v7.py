@@ -110,11 +110,11 @@ class TesteMigracaoV7(AuxiliaresBancoV6):
         db.migrar_schema_v7(self.caminho_v5)
         # F1 À Vista: a v13 acrescenta `categorias.chave`; o banco migrado segue a cadeia até o schema atual.
         for migrar in (db.migrar_schema_v8, db.migrar_schema_v9, db.migrar_schema_v10, db.migrar_schema_v11,
-                       db.migrar_schema_v12, db.migrar_schema_v13):
+                       db.migrar_schema_v12, db.migrar_schema_v13, db.migrar_schema_v14):
             migrar(self.caminho_v5)
         for tabela in ("usuarios", "categorias", "series_recorrencia", "contas"):
             self.assertEqual(self.colunas(self.caminho_v5, tabela), self.colunas(self.caminho_banco, tabela))
-        self.assert_schema_v13(self.caminho_banco)  # o banco novo nasce no schema atual (v13 desde a F1 À Vista)
+        self.assert_schema_v14(self.caminho_banco)  # o banco novo nasce no schema atual (v14 desde a Sino 6.16)
 
     def test_operacoes_funcionam_sobre_o_banco_migrado(self):
         self.criar_v6()

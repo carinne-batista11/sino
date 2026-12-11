@@ -30,9 +30,9 @@ class TestMigracaoV12(TesteSupercontas):
     """F1-01: as tabelas vêm da migração formal v12."""
 
     def test_banco_novo_nasce_v12_e_valido(self):
-        # F1 À Vista: o banco novo nasce no schema atual, a v13 (que contém a v12).
-        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 13)
-        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, db.VERSAO_SCHEMA_V13)
+        # F1 À Vista: o banco novo nasce no schema atual -- a v14 desde a Sino 6.16 (que contém a v12).
+        self.assertEqual(self.consultar("PRAGMA user_version")[0][0], 14)
+        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, db.VERSAO_SCHEMA_V14)
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
     def test_v11_com_dados_recebe_a_v12_com_backup_e_dados_preservados(self):
@@ -66,6 +66,7 @@ class TestMigracaoV12(TesteSupercontas):
         self.assertEqual(db.migrar_schema_v12(self.caminho_banco),
                          {"executado": False, "motivo": "já migrado", "backup": None})
         self.assertTrue(db.migrar_schema_v13(self.caminho_banco)["executado"])
+        self.assertTrue(db.migrar_schema_v14(self.caminho_banco)["executado"])  # Sino 6.16
         self.assertEqual({t: self.consultar(f"SELECT * FROM {t} ORDER BY 1") for t in antes if t != "categorias"},
                          {t: v for t, v in antes.items() if t != "categorias"})
         self.assertEqual(self.consultar("SELECT id, usuario_id, nome, icone, cor FROM categorias ORDER BY 1"),

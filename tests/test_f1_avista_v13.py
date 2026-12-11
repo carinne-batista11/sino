@@ -105,10 +105,12 @@ class BaseV13(TesteSupercontas):
 # ----------------------------------------------------------------------
 class TestBancoNovoV13(BaseV13):
     def test_nasce_v13_valido_com_todos_os_objetos(self):
-        self.assertEqual(self.versao(), 13)
-        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, db.VERSAO_SCHEMA_V13)
+        # Sino 6.16: o banco novo nasce v14, que contém a v13 inteira.
+        self.assertEqual(self.versao(), 14)
+        self.assertEqual(db.VERSAO_SCHEMA_ATUAL, db.VERSAO_SCHEMA_V14)
         self.assertIn(13, db.VERSOES_SUPORTADAS)
-        self.assertNotIn(14, db.VERSOES_SUPORTADAS)
+        self.assertIn(14, db.VERSOES_SUPORTADAS)
+        self.assertNotIn(15, db.VERSOES_SUPORTADAS)
         conexao = _conectar_original(self.caminho_banco)
         try:
             cursor = conexao.cursor()
@@ -123,7 +125,8 @@ class TestBancoNovoV13(BaseV13):
     def test_colunas_novas_no_fim_das_tabelas(self):
         self.assertEqual(self.colunas("f1_supercontas"),
                          ["id", "usuario_id", "nome", "dia_vencimento", "categoria_id", "descricao",
-                          "modalidade", "competencia_inicial", "competencia_final"])
+                          "modalidade", "competencia_inicial", "competencia_final",
+                          "dia_fechamento", "fechamento_mes_anterior", "fechamento_desde"])  # + v14 (6.16)
         self.assertEqual(self.colunas("f1_lancamentos"),
                          ["conta_id", "superconta_id", "nao_detalhado", "data_compra", "forma_pagamento"])
         self.assertEqual(self.colunas("categorias"), ["id", "usuario_id", "nome", "icone", "cor", "chave"])
@@ -155,6 +158,7 @@ class TestBancoNovoV13(BaseV13):
         self.popular()
         self.rebaixar_para_v12()
         db.migrar_schema_v13(self.caminho_banco)
+        db.migrar_schema_v14(self.caminho_banco)  # Sino 6.16: o banco novo nasce v14
         self.assertEqual(self.objetos(), objetos_novo)
 
 
@@ -182,6 +186,7 @@ class TestMigracaoV13(BaseV13):
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM contas"), contagens)
         self.assertEqual(self.consultar("PRAGMA foreign_key_check"), [])
         self.assertEqual(self.consultar("PRAGMA integrity_check"), [("ok",)])
+        self.assertTrue(db.migrar_schema_v14(self.caminho_banco)["executado"])  # Sino 6.16: o atual é a v14
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
     def test_supercontas_existentes_ficam_em_credito_ativas_com_a_primeira_competencia(self):
@@ -221,8 +226,11 @@ class TestMigracaoV13(BaseV13):
         self.popular()
         self.rebaixar_para_v12()
         db.migrar_schema_v13(self.caminho_banco)
+        db.migrar_schema_v14(self.caminho_banco)  # Sino 6.16
         sha, backups = self.sha256(), self.backups()
         for _ in range(3):
+            self.assertEqual(db.migrar_schema_v14(self.caminho_banco),
+                             {"executado": False, "motivo": "já migrado", "backup": None})
             self.assertEqual(db.migrar_schema_v13(self.caminho_banco),
                              {"executado": False, "motivo": "já migrado", "backup": None})
             self.assertEqual(db.migrar_schema_v12(self.caminho_banco),
@@ -268,13 +276,13 @@ class TestCadeiaV11V12V13(BaseV13):
             resultado = db.preparar_banco()
 
         self.assertEqual(resultado["situacao"], "migrado")
-        for chave in ("migracao_v12", "migracao_v13"):
+        for chave in ("migracao_v12", "migracao_v13", "migracao_v14"):  # Sino 6.16: + v14
             self.assertTrue(resultado[chave]["executado"], chave)
         for chave in ("migracao_v7", "migracao_v8", "migracao_v9", "migracao_v10", "migracao_v11"):
             self.assertFalse(resultado[chave]["executado"], chave)
         self.assertEqual(self.backups(), sorted(os.path.basename(resultado[c]["backup"])
-                                                for c in ("migracao_v12", "migracao_v13")))
-        self.assertEqual(self.versao(), 13)
+                                                for c in ("migracao_v12", "migracao_v13", "migracao_v14")))
+        self.assertEqual(self.versao(), 14)
         depois = {t: self.consultar(f"SELECT * FROM {t} ORDER BY 1") for t in antes if t != "categorias"}
         self.assertEqual(depois, {t: v for t, v in antes.items() if t != "categorias"})
         self.assertEqual(self.consultar("SELECT id, usuario_id, nome, icone, cor FROM categorias ORDER BY 1"),
@@ -288,8 +296,10 @@ class TestCadeiaV11V12V13(BaseV13):
         self.rebaixar_para_v11()
         self.assertTrue(db.migrar_schema_v12(self.caminho_banco)["executado"])
         self.assertEqual(self.versao(), 12)
-        self.assertFalse(db.validar_schema_atual(self.caminho_banco)["ok"])  # o atual é a v13
+        self.assertFalse(db.validar_schema_atual(self.caminho_banco)["ok"])  # o atual é a v14 (6.16)
         self.assertTrue(db.migrar_schema_v13(self.caminho_banco)["executado"])
+        self.assertFalse(db.validar_schema_atual(self.caminho_banco)["ok"])
+        self.assertTrue(db.migrar_schema_v14(self.caminho_banco)["executado"])
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
 
@@ -303,7 +313,7 @@ class TestRecusasV13(BaseV13):
         self.assert_recusado(db.SchemaV13IncompativelError, "precisa passar pela migração v12")
 
     def test_versao_futura_e_recusada(self):
-        self.executar("PRAGMA user_version = 14")
+        self.executar("PRAGMA user_version = 15")  # Sino 6.16: a v14 passou a ser conhecida
         self.assert_recusado(db.VersaoDeBancoNaoSuportadaError, "14")
 
     def test_v12_com_item_da_v13_ja_existente_e_recusado(self):
@@ -368,6 +378,7 @@ class TestRecusasV13(BaseV13):
         self.assertEqual((self.sha256(), self.objetos(), self.versao()), (sha, objetos, 12))
         self.assertIs(db._aplicar_v13, original)
         self.assertTrue(db.migrar_schema_v13(self.caminho_banco)["executado"])
+        self.assertTrue(db.migrar_schema_v14(self.caminho_banco)["executado"])  # Sino 6.16
         self.assertTrue(db.validar_schema_atual(self.caminho_banco)["ok"])
 
 
