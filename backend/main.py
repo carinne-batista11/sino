@@ -10698,11 +10698,13 @@ def main(page: ft.Page):
                        "Estimativa: soma das compras previstas" if f["estimativa"] else None,
                        (f"+{len(pendentes)} {'compra' if len(pendentes) == 1 else 'compras'} com valor pendente"
                         if pendentes else None)) if texto) or None, data="f1_cartao_total"),
-            celula(ft.Icons.CALENDAR_MONTH, "Vencimento", f1_data_br(f["data_vencimento"]),
-                   complemento="Vence hoje" if status["vence_hoje"] else None),
-            celula(ft.Icons.PRICE_CHECK, "Total pago", formatar_moeda(pagamentos.reais(situacao["pago_centavos"]))),
+            # Sino 6.16 (grade aprovada): Valor | Saldo; Fechamento | Vencimento. O "Total pago" sai daqui -- ele
+            # continua no cabeçalho de "Pagamentos registrados".
             celula(ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, "Saldo devedor",
                    formatar_moeda(pagamentos.reais(situacao["saldo_centavos"]))),
+            f1_cartao_do_fechamento(celula, f["fechamento"]),
+            celula(ft.Icons.CALENDAR_MONTH, "Vencimento", f1_data_br(f["data_vencimento"]),
+                   complemento="Vence hoje" if status["vence_hoje"] else None),
             # 06/11: Categoria (à esquerda) e Compras futuras (à direita) na terceira
             # linha; a Descrição continua em largura total.
             celula(ft.Icons.FOLDER_OUTLINED, "Categoria", categoria["nome"], data="f1_cartao_categoria",
@@ -11135,6 +11137,19 @@ def main(page: ft.Page):
 
     F1_SITUACAO_DA_FATURA = {"pago": "Paga", "pendente": "Pendente", "atrasado": "Atrasada"}
 
+    def f1_cartao_do_fechamento(celula, fechamento):
+        """Sino 6.16: card "Fechamento" dos Detalhes da fatura de crédito: a data de referência e se a fatura está
+        aberta ou fechada (a partir do dia do fechamento); sem data, "Não informado"."""
+        if fechamento["data"] is None:
+            return celula(ft.Icons.EVENT_AVAILABLE_OUTLINED, "Fechamento", "Não informado",
+                          complemento="Configure em Editar superconta", data="f1_cartao_fechamento",
+                          cor_valor=cores.texto_secundario)
+        situacao = "Fatura fechada" if fechamento["fechada"] else "Fatura aberta"
+        if fechamento["origem"] == "ajuste":
+            situacao += " · ajuste desta fatura"
+        return celula(ft.Icons.EVENT_AVAILABLE_OUTLINED, "Fechamento", f1_data_br(fechamento["data"]),
+                      complemento=situacao, data="f1_cartao_fechamento")
+
     # Componentes das prévias de parcelada (P01 exclusão integral, P02 alteração da primeira fatura).
     def f1_texto_da_previa(valor, tamanho=13, cor=None, negrito=False, data=None):
         return ft.Text(valor, size=tamanho, color=cor or cores.texto_secundario, data=data,
@@ -11355,6 +11370,28 @@ def main(page: ft.Page):
                 lista, rodape_da_lista, aviso]),
             actions=[cancelar, botao_excluir]))
 
+    def f1_sugestao_da_compra(superconta_id, lancamento):
+        """Sino 6.16: {"competencia", "fechamento"} sugerida pela data da compra e pelo fechamento, quando é
+        DIFERENTE da (primeira) fatura atual da compra; senão None. Só leitura."""
+        if not lancamento.get("data_compra"):
+            return None
+        sugestao = supercontas.competencia_sugerida(superconta_id, lancamento["data_compra"])
+        atual = lancamento["primeira_competencia"] if lancamento["serie_id"] is not None else lancamento["competencia"]
+        return sugestao if sugestao and sugestao["competencia"] != atual else None
+
+    def f1_aviso_da_sugestao(superconta_id, lancamento):
+        """Sino 6.16 (Editar compra): aviso discreto, sem mudar nada, quando a data da compra sugere outra fatura."""
+        sugestao = f1_sugestao_da_compra(superconta_id, lancamento)
+        if sugestao is None:
+            return ft.Container(visible=False, data="f1_aviso_sugestao_edicao")
+        texto = (f"A data da compra sugere a fatura de {f1_nome_competencia(sugestao['competencia']).lower()} "
+                 f"(fecha em {f1_data_br(sugestao['fechamento'])}).")
+        if lancamento["tipo"] == "parcelada":
+            texto += " Para mudar, use o lápis."
+        return ft.Row(spacing=4, data="f1_aviso_sugestao_edicao", vertical_alignment=ft.CrossAxisAlignment.START,
+                      controls=[ft.Icon(ft.Icons.EVENT_AVAILABLE_OUTLINED, size=16, color=cores.texto_secundario),
+                                ft.Text(texto, size=12, color=cores.texto_secundario, expand=True)])
+
     F1_GRUPO_DA_FATURA = {"deixa": ("Deixa de receber parcela", ft.Icons.REMOVE_CIRCLE_OUTLINE),
                           "continua": ("Continua com parcela", ft.Icons.SWAP_HORIZ),
                           "recebe": ("Passa a receber parcela", ft.Icons.ADD_CIRCLE_OUTLINE)}
@@ -11468,7 +11505,27 @@ def main(page: ft.Page):
                 return
             ao_concluir(escolha["nova"])
 
-        linha_mes_ano, _, _ = f1_seletor_mes_ano(atual, ao_mudar=selecionar)
+        linha_mes_ano, campo_mes, campo_ano = f1_seletor_mes_ano(atual, ao_mudar=selecionar)
+        # Sino 6.16: a sugestão pela data da compra e pelo fechamento, quando é outra fatura.
+        lancamento = supercontas.obter_lancamento(conta_id)
+        sugestao_p02 = f1_sugestao_da_compra(lancamento["superconta_id"], lancamento)
+
+        def usar_sugestao_p02(e):
+            ano, mes = sugestao_p02["competencia"].split("-")
+            campo_ano.value, campo_mes.value = str(int(ano)), str(int(mes))
+            selecionar(sugestao_p02["competencia"])
+
+        linha_sugestao = ft.Container(visible=False, data="f1_sugestao_p02")
+        if sugestao_p02 is not None:
+            linha_sugestao = ft.Row(spacing=4, data="f1_sugestao_p02", vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    controls=[
+                ft.Icon(ft.Icons.EVENT_AVAILABLE_OUTLINED, size=16, color=cores.texto_secundario),
+                ft.Text(f"Pela data da compra, a sugestão é "
+                        f"{f1_nome_competencia(sugestao_p02['competencia']).lower()} (fecha em "
+                        f"{f1_data_br(sugestao_p02['fechamento'])}).", size=12, color=cores.texto_secundario,
+                        expand=True),
+                ft.TextButton(content="Usar sugestão", data="f1_usar_sugestao_p02", on_click=usar_sugestao_p02,
+                              style=ft.ButtonStyle(color=cores.acao_primaria))])
         aviso = ft.Container(
             data="f1_aviso_alterar_primeira_fatura", bgcolor=cores.fundo_pagina, border_radius=10, padding=10,
             content=ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
@@ -11491,7 +11548,7 @@ def main(page: ft.Page):
                 f1_identificacao_da_parcelada(base),
                 linha("Primeira fatura atual", f1_nome_competencia(atual), True, data="f1_primeira_fatura_atual"),
                 texto("Nova primeira fatura", 14, cores.texto_principal, True),
-                linha_mes_ano, recusa,
+                linha_mes_ano, linha_sugestao, recusa,
                 texto("Faturas afetadas", 14, cores.texto_principal, True),
                 lista, rodape_da_lista, aviso]),
             actions=[cancelar, botao_confirmar]))
@@ -11644,6 +11701,51 @@ def main(page: ft.Page):
             page.show_dialog(seletor_data)
 
         campo_data.on_click = abrir_seletor
+
+        # Sino 6.16: fechamento desta fatura. O calendário vai do início do mês anterior à véspera do vencimento
+        # escolhido; ao salvar uma mudança, a pessoa escolhe "Somente esta fatura" ou "Esta fatura e as seguintes".
+        fechamento_original = (date.fromisoformat(f["fechamento"]["data"]) if f["fechamento"]["data"] else None)
+        fechamento_escolhido = {"valor": fechamento_original}
+
+        def texto_do_fechamento():
+            return fechamento_escolhido["valor"].strftime("%d/%m/%Y") if fechamento_escolhido["valor"] else ""
+
+        def ao_escolher_fechamento(e):
+            if e.control.value:
+                fechamento_escolhido["valor"] = e.control.value.date()
+                campo_fechamento.value = texto_do_fechamento()
+                botao_limpar_fechamento.visible = True
+                atualizar()
+
+        seletor_fechamento = criar_seletor_data(first_date=date(2000, 1, 1), last_date=date(2100, 12, 31),
+                                                on_change=ao_escolher_fechamento)
+        seletor_fechamento.data = "f1_seletor_fechamento_superconta"
+        page.overlay.insert(page.overlay.index(seletor_data), seletor_fechamento)  # o do vencimento segue o último
+
+        def abrir_seletor_fechamento(e):
+            venc = data_escolhida["valor"]
+            inicio = date(venc.year - 1, 12, 1) if venc.month == 1 else date(venc.year, venc.month - 1, 1)
+            seletor_fechamento.first_date = inicio
+            seletor_fechamento.last_date = date.fromordinal(venc.toordinal() - 1)
+            atual = fechamento_escolhido["valor"]
+            seletor_fechamento.value = (atual if atual and inicio <= atual < venc
+                                        else date.fromordinal(venc.toordinal() - 7))
+            page.show_dialog(seletor_fechamento)
+
+        def limpar_fechamento(e):
+            fechamento_escolhido["valor"] = None
+            campo_fechamento.value = ""
+            botao_limpar_fechamento.visible = False
+            atualizar()
+
+        botao_limpar_fechamento = ft.IconButton(
+            icon=icone_com_nome(ft.Icons.CLOSE, "Limpar fechamento da fatura", cores.texto_secundario, 20),
+            icon_size=20, icon_color=cores.texto_secundario, visible=fechamento_original is not None,
+            data="f1_limpar_fechamento_superconta", on_click=limpar_fechamento)
+        campo_fechamento = ft.TextField(label="Data de fechamento da fatura", value=texto_do_fechamento(),
+                                        hint_text="Não informado", read_only=True, color=cores.texto_principal,
+                                        on_click=abrir_seletor_fechamento, data="f1_fechamento_edicao_superconta",
+                                        **f1_estilo(ft.Icons.EVENT_AVAILABLE_OUTLINED))
         # E2 (D03): sem seletor de categoria -- a da superconta é a padrão da modalidade.
         compras = [l for l in f["lancamentos"] if not l["nao_detalhado"]]
         botao_gerenciar_campo = ft.IconButton(
@@ -11671,6 +11773,12 @@ def main(page: ft.Page):
         campo_data.suffix_icon = info_e_lapis(
             "Vale para esta fatura e as seguintes sem pagamentos registrados.", "Sobre o vencimento da fatura",
             "f1_info_vencimento_superconta", botao_lapis("Editar data de vencimento da fatura", abrir_seletor))
+        campo_fechamento.suffix_icon = ft.Row(tight=True, spacing=0, controls=[
+            botao_limpar_fechamento,
+            botao_informacao(F1_INFO_FECHAMENTO + " Ao salvar, você escolhe se vale só para esta fatura ou também "
+                             "para as seguintes.", "Sobre o fechamento da fatura", "f1_info_fechamento_superconta",
+                             "f1_informacao_superconta"),
+            botao_lapis("Editar data de fechamento da fatura", abrir_seletor_fechamento)])
 
         # Resumo da fatura com a prévia do total digitado.
         texto_nao_detalhado = ft.Text("", size=17, weight=ft.FontWeight.BOLD, color=cores.texto_principal,
@@ -11696,6 +11804,7 @@ def main(page: ft.Page):
                 (campo_nome.value or "").strip() != sc["nome"]
                 or total is None or database.centavos_de(total) != database.centavos_de(f["total"])
                 or data_escolhida["valor"] != vencimento_original
+                or fechamento_escolhido["valor"] != fechamento_original
                 or limites.normalizar_descricao(campo_descricao.value) != limites.normalizar_descricao(descricao_original)
             )
 
@@ -11723,7 +11832,7 @@ def main(page: ft.Page):
             f1_habilitar(botao_salvar, ha_alteracao())
             page.update()
 
-        def salvar():
+        def salvar(escopo_fechamento=None):
             nome = (campo_nome.value or "").strip()
             descricao = limites.normalizar_descricao(campo_descricao.value)
             total = total_digitado()
@@ -11738,9 +11847,19 @@ def main(page: ft.Page):
                 return
             novo_total = total if database.centavos_de(total) != database.centavos_de(f["total"]) else None
             nova_data = data_escolhida["valor"].isoformat() if data_escolhida["valor"] != vencimento_original else None
+            mudou_fechamento = fechamento_escolhido["valor"] != fechamento_original
+            if mudou_fechamento and escopo_fechamento is None:  # Sino 6.16: só esta fatura ou daqui em diante
+                perguntar_escopo_do_fechamento()
+                return
+            extras = {}
+            if mudou_fechamento:
+                extras = {"data_fechamento": (fechamento_escolhido["valor"].isoformat()
+                                              if fechamento_escolhido["valor"] else None),
+                          "escopo_fechamento": escopo_fechamento}
             try:
                 supercontas.editar_superconta(
-                    superconta_id, competencia, nome, descricao=descricao, total=novo_total, data_vencimento=nova_data)
+                    superconta_id, competencia, nome, descricao=descricao, total=novo_total, data_vencimento=nova_data,
+                    **extras)
             except (supercontas.SupercontaError, database.ValorMenorQuePagoError,
                     limites.LimiteDeCaracteresError) as recusa:
                 erro.value = f1_mensagem_de_recusa(recusa)
@@ -11759,9 +11878,44 @@ def main(page: ft.Page):
                               f"{formatar_moeda(max(0.0, total - f['detalhado']))}.")
             if nova_data is not None:
                 frases.append(f"O novo vencimento vale para a fatura de {mes} e as próximas sem pagamentos.")
+            if mudou_fechamento:
+                novo_fechamento = (f"passou a ser {fechamento_escolhido['valor'].strftime('%d/%m/%Y')}"
+                                   if fechamento_escolhido["valor"] else "foi removido")
+                frases.append(f"O fechamento da fatura de {mes} {novo_fechamento}" + (
+                    "; as próximas faturas seguem o novo padrão, exceto as ajustadas individualmente."
+                    if escopo_fechamento == "em_diante" else " (só nesta fatura)."))
+                if mensagem == "" and not frases[0]:
+                    frases[0] = "Fechamento salvo."
             if nome != sc["nome"] or descricao != limites.normalizar_descricao(descricao_original):
                 frases.append("Nome e descrição valem para todas as faturas.")
             f1_dialogo_alteracao_salva([frase for frase in frases if frase], detalhes)
+
+        def perguntar_escopo_do_fechamento():
+            """Sino 6.16: o novo fechamento vale só para esta fatura (ajuste individual) ou também para as
+            seguintes (novo padrão; os ajustes individuais e as faturas anteriores não mudam)."""
+            def escolher(escopo):
+                page.pop_dialog()
+                salvar(escopo)
+
+            page.show_dialog(ft.AlertDialog(
+                modal=True, bgcolor=cores.fundo_dialogo, data="f1_dialogo_escopo_fechamento",
+                title=ft.Text("Como deseja aplicar o novo fechamento?", color=cores.texto_principal),
+                content=ft.Column(tight=True, spacing=12, width=460, controls=[
+                    ft.Text("O fechamento é só uma data de referência: nenhuma compra, valor ou pagamento muda.",
+                            color=cores.texto_principal),
+                    ft.Text("Somente esta fatura: um ajuste individual, que mudanças futuras do padrão não alteram.",
+                            size=13, color=cores.texto_secundario),
+                    ft.Text("Esta fatura e as seguintes: o novo padrão de fechamento a partir desta fatura. As "
+                            "faturas anteriores e as ajustadas individualmente continuam como estão.",
+                            size=13, color=cores.texto_secundario)]),
+                actions=[ft.TextButton(content="Cancelar", on_click=lambda e: page.pop_dialog(),
+                                       style=ft.ButtonStyle(color=cores.acao_primaria)),
+                         ft.TextButton(content="Somente esta fatura", data="f1_fechamento_somente",
+                                       on_click=lambda e: escolher("somente"),
+                                       style=ft.ButtonStyle(color=cores.acao_primaria)),
+                         ft.Button(content="Esta fatura e as seguintes", bgcolor=cores.acao_primaria,
+                                   color=cores.texto_sobre_acao, data="f1_fechamento_em_diante",
+                                   on_click=lambda e: escolher("em_diante"))]))
 
         # Etapa 1B (Observação 08): contadores dentro dos campos, ao lado do lápis.
         ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_superconta",
@@ -11783,13 +11937,16 @@ def main(page: ft.Page):
         f1_mostrar_formulario(f1_cabecalho("Editar superconta", voltar), [
             ft.ResponsiveRow(data="f1_grade_editar_superconta", spacing=12, run_spacing=12,
                              vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                ft.Container(col=12, content=campo_nome),
-                ft.Container(col={"xs": 12, "md": 6}, content=campo_valor),
-                ft.Container(col={"xs": 12, "md": 6}, content=campo_data),
-                # AV05: a categoria automática, somente leitura e com cadeado, ao lado do Detalhamento.
+                # Sino 6.16 (grade aprovada): Nome | Categoria; Valor | Detalhamento; Fechamento | Vencimento;
+                # Descrição. Numa coluna, nessa ordem.
+                ft.Container(col={"xs": 12, "md": 6}, content=campo_nome),
+                # AV05: a categoria automática, somente leitura e com cadeado.
                 ft.Container(col={"xs": 12, "md": 6},
                              content=f1_campo_categoria_fixa("credito", "f1_categoria_edicao_superconta")),
+                ft.Container(col={"xs": 12, "md": 6}, content=campo_valor),
                 ft.Container(col={"xs": 12, "md": 6}, content=campo_detalhamento),
+                ft.Container(col={"xs": 12, "md": 6}, content=campo_fechamento),
+                ft.Container(col={"xs": 12, "md": 6}, content=campo_data),
                 ft.Container(col=12, content=campo_descricao),
                 ft.Container(col=12, content=resumo),
             ]),
@@ -12079,6 +12236,10 @@ def main(page: ft.Page):
     F1_INFO_DATA_DA_COMPRA = ("Opcional e só informativa: não decide a fatura. Pode ser de outro mês que o da "
                               "fatura, mas não pode ser posterior a hoje.")
     F1_INFO_FATURA = "É a fatura que decide a cobrança. A data da compra é só informativa."
+    # Sino 6.16: fechamento das faturas de crédito.
+    F1_INFO_FECHAMENTO = ("Opcional. Data de referência informada por você, não confirmada pelo banco: as compras até "
+                          "a véspera do fechamento entram nesta fatura, e as do dia do fechamento em diante, na "
+                          "seguinte. Serve para sugerir a fatura das compras; não muda valores nem pagamentos.")
     F1_INFO_PRIMEIRA_FATURA_PARCELADA = ("A primeira fatura determina o início do parcelamento. Sua alteração "
                                          "redistribui todas as parcelas, sem modificar a data da compra.")
 
@@ -12260,7 +12421,8 @@ def main(page: ft.Page):
         # Observação 03: contadores dentro dos campos (0/30 e 0/250), como na Nova conta.
         ligar_contador_interno(campo_nome, "nome_conta", limites.LIMITE_NOME_CONTA, "f1_contador_nome_compra")
         ligar_contador_interno(campo_descricao, "descricao", limites.LIMITE_DESCRICAO, "f1_contador_descricao_compra")
-        campo_data, data_compra = f1_campo_data_da_compra(None, lambda: page.update(), padrao_613=True)
+        # Sino 6.16: a data da compra, com o fechamento da superconta, sugere a fatura (sugestao_da_fatura).
+        campo_data, data_compra = f1_campo_data_da_compra(None, lambda: aplicar_sugestao_da_fatura(), padrao_613=True)
 
         # Categoria: o seletor e o "+ Nova categoria" da Nova conta (Observação 02), com a nota da
         # herança da categoria da superconta numa linha própria (não desalinha a linha dos campos).
@@ -12327,8 +12489,68 @@ def main(page: ft.Page):
         async def focar_primeira():
             await focar_depois(botao_primeira)
 
+        # ---- Sino 6.16: sugestão da fatura pela data da compra e pelo fechamento. Enquanto a pessoa não escolhe
+        # a fatura, a sugerida é usada; depois de uma escolha manual, ela só aparece numa nota, com "Usar sugestão".
+        sugestao = {"manual": False, "competencia": None, "fechamento": None}
+        texto_sugestao = ft.Text("", size=12, color=cores.texto_secundario, expand=True, data="f1_texto_sugestao_fatura")
+        botao_usar_sugestao = ft.TextButton(content="Usar sugestão", data="f1_usar_sugestao_fatura",
+                                            style=ft.ButtonStyle(color=cores.acao_primaria),
+                                            on_click=lambda e: usar_sugestao())
+        nota_sugestao = ft.Row(spacing=4, visible=False, data="f1_sugestao_fatura",
+                               vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                               controls=[ft.Icon(ft.Icons.EVENT_AVAILABLE_OUTLINED, size=16,
+                                                 color=cores.texto_secundario), texto_sugestao, botao_usar_sugestao])
+
+        def atualizar_nota_da_sugestao():
+            s_comp = sugestao["competencia"]
+            nota_sugestao.visible = s_comp is not None
+            botao_usar_sugestao.visible = False
+            if s_comp is None:
+                return
+            mes = f1_nome_competencia(s_comp).lower()
+            fechamento = date.fromisoformat(sugestao["fechamento"]).strftime("%d/%m/%Y")
+            if primeira["valor"] == s_comp:
+                texto = f"Sugerida pela data da compra (a fatura de {mes} fecha em {fechamento})."
+                if s_comp != competencia:
+                    texto += f" A fatura aberta era {f1_nome_competencia(competencia).lower()}."
+            else:
+                texto = f"Pela data da compra, a fatura sugerida é {mes} (fecha em {fechamento})."
+                botao_usar_sugestao.visible = True
+            texto_sugestao.value = texto
+
+        def aplicar_sugestao_da_fatura():
+            """A data da compra mudou: nova sugestão; a fatura acompanha só se não foi escolhida à mão."""
+            data = data_compra["valor"].isoformat() if data_compra["valor"] else None
+            resultado = supercontas.competencia_sugerida(superconta_id, data) if data else None
+            anterior = sugestao["competencia"]
+            sugestao["competencia"] = resultado["competencia"] if resultado else None
+            sugestao["fechamento"] = resultado["fechamento"] if resultado else None
+            if not sugestao["manual"]:
+                if sugestao["competencia"] is not None:
+                    primeira["valor"] = sugestao["competencia"]
+                elif anterior is not None:  # a data saiu (ou não há sugestão): volta à fatura aberta
+                    primeira["valor"] = competencia
+            atualizar_nota_da_sugestao()
+            recalcular()
+            page.update()
+
+        def usar_sugestao():
+            if sugestao["competencia"] is None:
+                return
+            primeira["valor"] = sugestao["competencia"]
+            sugestao["manual"] = False
+            atualizar_nota_da_sugestao()
+            recalcular()
+            page.update()
+
+        def primeira_escolhida_a_mao():
+            sugestao["manual"] = True
+            atualizar_nota_da_sugestao()
+            recalcular()
+            page.update()
+
         def abrir_primeira(e=None):
-            f1_dialogo_primeira_fatura(primeira, lambda: (recalcular(), page.update()), focar_primeira,
+            f1_dialogo_primeira_fatura(primeira, primeira_escolhida_a_mao, focar_primeira,
                                        titulo=F1_ROTULO_PRIMEIRA.get(tipo["tipo"], "Primeira fatura"))
 
         campo_primeira.on_click = botao_primeira.on_click = abrir_primeira
@@ -12458,7 +12680,8 @@ def main(page: ft.Page):
                 else:
                     controles += [celula(tipo_de_valor, meia), celula(campo_valor, meia),
                                   celula(campo_data, meia), celula(campo_termino, meia)]
-            controles += [celula(campo_primeira), celula(campo_descricao), efeito, previa]
+            controles += [celula(ft.Column(spacing=4, controls=[campo_primeira, nota_sugestao])),
+                          celula(campo_descricao), efeito, previa]
             grade.controls = controles
             recalcular()
 
@@ -12939,7 +13162,8 @@ def main(page: ft.Page):
                 ft.Container(col=meia, content=campo_valor),
                 ft.Container(col=meia, content=campo_tipo),
                 ft.Container(col=meia, content=campo_data),
-                ft.Container(col=meia, content=campo_primeira),
+                ft.Container(col=meia, content=ft.Column(spacing=4, controls=[
+                    campo_primeira, f1_aviso_da_sugestao(superconta_id, l)])),
                 ft.Container(col=12, content=campo_descricao),
                 ft.Container(col=12, content=resumo),
             ]),
@@ -13189,6 +13413,55 @@ def main(page: ft.Page):
             ),
             **estilo_criacao(ft.Icons.EVENT_OUTLINED),
         )
+        # Sino 6.16: fechamento da fatura (opcional), no mesmo padrão do vencimento, com botão para limpar.
+        def ao_escolher_fechamento_sc(e):
+            if e.control.value:
+                campo_fechamento_sc.value = e.control.value.date().strftime("%d/%m/%Y")
+                botao_limpar_fechamento_sc.visible = True
+                page.update()
+
+        seletor_fechamento_sc = criar_seletor_data(first_date=date(2000, 1, 1), last_date=date(2100, 12, 31),
+                                                   on_change=ao_escolher_fechamento_sc)
+        seletor_fechamento_sc.data = "seletor_fechamento_superconta"
+        # Antes do calendário do vencimento no overlay (que continua o último, como antes).
+        page.overlay.insert(page.overlay.index(seletor_data_sc), seletor_fechamento_sc)
+
+        def abrir_seletor_fechamento_sc(e):
+            # A data já escolhida; senão, uma semana antes do vencimento escolhido; senão, a da competência.
+            def lida(campo):
+                try:
+                    return datetime.strptime(campo.value or "", "%d/%m/%Y").date()
+                except ValueError:
+                    return None
+            vencimento = lida(campo_data_sc)
+            seletor_fechamento_sc.value = (lida(campo_fechamento_sc)
+                                           or (date.fromordinal(vencimento.toordinal() - 7) if vencimento else None)
+                                           or data_inicial_do_calendario(competencia, date.today()))
+            page.show_dialog(seletor_fechamento_sc)
+
+        def limpar_fechamento_sc(e):
+            campo_fechamento_sc.value = ""
+            botao_limpar_fechamento_sc.visible = False
+            page.update()
+
+        botao_limpar_fechamento_sc = ft.IconButton(
+            icon=icone_com_nome(ft.Icons.CLOSE, "Limpar fechamento da fatura", cores.texto_secundario, 20),
+            icon_size=20, icon_color=cores.texto_secundario, visible=False, data="limpar_fechamento_superconta",
+            on_click=limpar_fechamento_sc)
+        campo_fechamento_sc = ft.TextField(
+            label="Fechamento da fatura", hint_text="dd/mm/aaaa (opcional)", read_only=True,
+            can_request_focus=False, color=cores.texto_principal, on_click=abrir_seletor_fechamento_sc,
+            data="fechamento_superconta",
+            suffix_icon=ft.Row(tight=True, spacing=0, controls=[
+                botao_limpar_fechamento_sc,
+                botao_informacao(F1_INFO_FECHAMENTO, "Sobre o fechamento da fatura", "info_fechamento_superconta",
+                                 "f1_informacao_superconta"),
+                ft.IconButton(icon=icone_com_nome(ft.Icons.CALENDAR_MONTH, "Escolher data de fechamento",
+                                                  cores.acao_primaria),
+                              icon_color=cores.acao_primaria, data="escolher_fechamento_superconta",
+                              on_click=abrir_seletor_fechamento_sc)]),
+            **estilo_criacao(ft.Icons.EVENT_AVAILABLE_OUTLINED),
+        )
         # E2 (D03): sem seletor de categoria na Superconta -- ela recebe a categoria padrão da modalidade.
         campo_detalhamento = ft.TextField(
             label="Detalhamento da fatura", value="Adicione suas compras depois de salvar.", read_only=True,
@@ -13362,9 +13635,15 @@ def main(page: ft.Page):
             if erro.value:
                 page.update()
                 return
+            try:  # Sino 6.16: fechamento opcional
+                fechamento = (datetime.strptime(campo_fechamento_sc.value, "%d/%m/%Y").date().isoformat()
+                              if campo_fechamento_sc.value else None)
+            except ValueError:
+                fechamento = None
             try:
                 superconta_id = supercontas.criar_superconta(
-                    usuario_atual["id"], nome, valor, vencimento.isoformat(), descricao=descricao)
+                    usuario_atual["id"], nome, valor, vencimento.isoformat(), descricao=descricao,
+                    data_fechamento=fechamento)
             except (supercontas.SupercontaError, limites.LimiteDeCaracteresError) as recusa:
                 erro.value = str(recusa)
                 page.update()
@@ -13443,9 +13722,12 @@ def main(page: ft.Page):
                 # AV03: a Categoria volta ao lado do Detalhamento (a linha que era dos dois antes da E2), agora
                 # como campo fixo, sem seletor.
                 grade.controls = [
-                    celula(faixa_superconta), celula(campo_nome_sc),
-                    celula(campo_valor_sc, meia_sc), celula(campo_data_sc, meia_sc),
-                    celula(categoria_fixa_credito, meia_sc), celula(campo_detalhamento, meia_sc),
+                    # Sino 6.16 (grade aprovada): Nome | Categoria; Valor | Detalhamento; Fechamento | Vencimento;
+                    # Descrição. Numa coluna, nessa mesma ordem.
+                    celula(faixa_superconta),
+                    celula(campo_nome_sc, meia_sc), celula(categoria_fixa_credito, meia_sc),
+                    celula(campo_valor_sc, meia_sc), celula(campo_detalhamento, meia_sc),
+                    celula(campo_fechamento_sc, meia_sc), celula(campo_data_sc, meia_sc),
                     celula(campo_descricao_sc), celula(nota_superconta),
                 ]
                 linha_botoes.controls = [botao_cancelar_sc, botao_salvar_e_adicionar, botao_salvar_sc]
