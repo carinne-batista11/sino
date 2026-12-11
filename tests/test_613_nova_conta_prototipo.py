@@ -605,8 +605,10 @@ class TestSuperconta(Base):
         self.assertTrue(self.selecionado(self.com_data("modalidade_credito")))  # E5: cartões de modalidade
         # F1 À Vista, E2 (D03): sem o seletor de Categoria (a superconta recebe a categoria da modalidade).
         # AV03 (27/11/2026): a Categoria aparece como campo fixo, somente leitura, ao lado do Detalhamento.
-        self.assertEqual(self.rotulos(), ["Nome da superconta", "Valor total da fatura", "Vencimento da fatura",
-                                          "Categoria", "Detalhamento da fatura", "Descrição (opcional)"])
+        # Sino 6.16 (grade aprovada): Nome | Categoria; Valor | Detalhamento; Fechamento | Vencimento; Descrição.
+        self.assertEqual(self.rotulos(), ["Nome da superconta", "Categoria", "Valor total da fatura",
+                                          "Detalhamento da fatura", "Fechamento da fatura", "Vencimento da fatura",
+                                          "Descrição (opcional)"])
         self.assertTrue(self.campo("Categoria").read_only)
         self.assertIsInstance(self.campo("Categoria"), ft.TextField)
         # F1 sobre a 6.13.1: a faixa "Supercontas em desenvolvimento" saiu (a Superconta grava).
