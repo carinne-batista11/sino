@@ -131,10 +131,13 @@ class TestInicioEDetalhes(TesteF1Interface):
         pagina = self.abrir()
         self.abrir_detalhes(pagina)
         textos = self.textos(pagina)
-        for rotulo in ("Valor total da fatura", "Vencimento", "Total pago", "Saldo devedor", "Categoria",
+        # Sino 6.16: o card "Total pago" deu lugar ao "Fechamento"; o total pago continua no cabeçalho
+        # de "Pagamentos registrados".
+        for rotulo in ("Valor total da fatura", "Saldo devedor", "Fechamento", "Vencimento", "Categoria",
                        "Compras futuras", "Descrição", "Compras relacionadas", "Pagamentos registrados",
-                       "Valor detalhado das compras", "Total da fatura"):
+                       "Total pago: R$ 0,00", "Valor detalhado das compras", "Total da fatura"):
             self.assertIn(rotulo, textos)
+        self.assertNotIn("Total pago", textos)
         # 06/11 (Compras futuras): um cartão só, com a quantidade de compras distintas
         # (TV parcelada + Streaming recorrente) e sem valores.
         self.assertNotIn("Parcelas futuras", textos)

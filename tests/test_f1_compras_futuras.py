@@ -55,7 +55,9 @@ class TestPosicaoDosCartoes(TesteComprasFuturas):
         pagina = self.abrir_em(1000)
         cartoes = self.cartoes(pagina)
         self.assertEqual([self.rotulo(pagina, c) for c in cartoes],
-                         ["Valor total da fatura", "Vencimento", "Total pago", "Saldo devedor",
+                         # Sino 6.16 (grade aprovada): Valor | Saldo; Fechamento | Vencimento; Categoria |
+                         # Compras futuras; Descrição. O "Total pago" fica no cabeçalho dos pagamentos.
+                         ["Valor total da fatura", "Saldo devedor", "Fechamento", "Vencimento",
                           "Categoria", "Compras futuras", "Descrição"])
         metade, inteira = {"xs": 12, "lg": 6}, {"xs": 12}
         self.assertEqual([c.col for c in cartoes], [metade] * 6 + [inteira])
