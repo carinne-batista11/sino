@@ -11855,6 +11855,7 @@ def main(page: ft.Page):
         campo_fechamento = ft.TextField(label="Data de fechamento da fatura", value=texto_do_fechamento(),
                                         hint_text="Não informado", read_only=True, color=cores.texto_principal,
                                         on_click=abrir_seletor_fechamento, data="f1_fechamento_edicao_superconta",
+                                        error_max_lines=3,
                                         **f1_estilo(ft.Icons.EVENT_AVAILABLE_OUTLINED))
         # E2 (D03): sem seletor de categoria -- a da superconta é a padrão da modalidade.
         compras = [l for l in f["lancamentos"] if not l["nao_detalhado"]]
@@ -12037,9 +12038,9 @@ def main(page: ft.Page):
                     consequencias.append("Com o novo padrão, o fechamento configurado a partir de "
                                          f"{f1_nome_competencia(futuros[0]['desde']).lower()} é substituído.")
             page.show_dialog(ft.AlertDialog(
-                modal=True, bgcolor=cores.fundo_dialogo, data="f1_dialogo_escopo_fechamento",
+                modal=True, bgcolor=cores.fundo_dialogo, data="f1_dialogo_escopo_fechamento", scrollable=True,
                 title=ft.Text(titulo, color=cores.texto_principal),
-                content=ft.Column(tight=True, spacing=12, width=460, scroll=ft.ScrollMode.AUTO, controls=[
+                content=ft.Column(tight=True, spacing=12, width=460, controls=[
                     ft.Text("O fechamento é só uma data de referência: nenhuma compra, valor ou pagamento muda.",
                             color=cores.texto_principal),
                     ft.Text(somente, size=13, color=cores.texto_secundario, data="f1_escopo_texto_somente"),
@@ -12720,7 +12721,7 @@ def main(page: ft.Page):
             icon_color=cores.texto_secundario, data="f1_escolher_termino")
         campo_termino = ft.TextField(
             label="Término da recorrência", read_only=True, can_request_focus=False, multiline=True, min_lines=1,
-            max_lines=3, color=cores.texto_principal, data="f1_termino_compra", suffix_icon=botao_termino,
+            max_lines=3, error_max_lines=3, color=cores.texto_principal, data="f1_termino_compra", suffix_icon=botao_termino,
             **estilo_campo_criacao(ft.Icons.EVENT_REPEAT))
 
         def mostrar_dialogo_termino(e=None):
@@ -13664,7 +13665,7 @@ def main(page: ft.Page):
         campo_fechamento_sc = ft.TextField(
             label="Fechamento da fatura", hint_text="dd/mm/aaaa (opcional)", read_only=True,
             can_request_focus=False, color=cores.texto_principal, on_click=abrir_seletor_fechamento_sc,
-            data="fechamento_superconta",
+            data="fechamento_superconta", error_max_lines=3,  # AC05.6: o motivo inteiro também em 320 px
             suffix_icon=f1_compactar_icones_do_campo(ft.Row(tight=True, spacing=0, controls=[
                 botao_limpar_fechamento_sc,
                 botao_informacao(F1_INFO_FECHAMENTO, "Sobre o fechamento da fatura", "info_fechamento_superconta",
