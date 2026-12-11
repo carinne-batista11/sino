@@ -12680,7 +12680,8 @@ def main(page: ft.Page):
                 else:
                     controles += [celula(tipo_de_valor, meia), celula(campo_valor, meia),
                                   celula(campo_data, meia), celula(campo_termino, meia)]
-            controles += [celula(ft.Column(spacing=4, controls=[campo_primeira, nota_sugestao])),
+            controles += [celula(ft.Column(spacing=4, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                                           controls=[campo_primeira, nota_sugestao])),
                           celula(campo_descricao), efeito, previa]
             grade.controls = controles
             recalcular()
@@ -13162,8 +13163,8 @@ def main(page: ft.Page):
                 ft.Container(col=meia, content=campo_valor),
                 ft.Container(col=meia, content=campo_tipo),
                 ft.Container(col=meia, content=campo_data),
-                ft.Container(col=meia, content=ft.Column(spacing=4, controls=[
-                    campo_primeira, f1_aviso_da_sugestao(superconta_id, l)])),
+                ft.Container(col=meia, content=ft.Column(spacing=4, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                                                         controls=[campo_primeira, f1_aviso_da_sugestao(superconta_id, l)])),
                 ft.Container(col=12, content=campo_descricao),
                 ft.Container(col=12, content=resumo),
             ]),
