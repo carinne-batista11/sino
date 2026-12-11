@@ -582,9 +582,15 @@ class TestExclusoes(TesteF1Interface):
         pagina = self.abrir()
         self.abrir_detalhes(pagina)
         self.clicar(pagina, self.por_data(pagina, f"f1_excluir_compra_{self.tv}"))
-        self.assertEqual([a.content for a in self.dialogo(pagina).actions],
-                         ["Cancelar", "Este mês em diante"])  # F1-14: parcela não se exclui sozinha
-        self.clicar(pagina, self.botao_no_dialogo(pagina, "Este mês em diante"))
+        dialogo = self.dialogo(pagina)
+        # Exclusão integral (10/12/2026). F1-14 continua: não há exclusão de uma parcela só.
+        self.assertEqual(dialogo.data, "f1_dialogo_excluir_parcelada")
+        self.assertEqual([a.content for a in dialogo.actions], ["Cancelar", "Excluir compra"])
+        excluir = self.botao_no_dialogo(pagina, "Excluir compra")
+        self.assertTrue(excluir.disabled)  # nenhuma opção pré-selecionada
+        self.clicar(pagina, self.por_data(pagina, "f1_opcao_manter", raiz=dialogo))
+        self.assertFalse(excluir.disabled)
+        self.clicar(pagina, excluir)
         self.assertEqual(self.consultar("SELECT COUNT(*) FROM contas WHERE nome = 'TV'")[0][0], 0)
 
     def test_linha_compras_nao_detalhadas_abre_direto_o_detalhamento(self):  # 05/11: sem diálogo intermediário
@@ -1218,30 +1224,60 @@ class TestRevisaoDeUsabilidade(TesteF1Interface):
         self.clicar(pagina, self.botao_no_dialogo(pagina, "Cancelar"))
         self.assertEqual(self.contar_compras("Mercado"), 1)
 
-    def test_excluir_parcelada_mostra_as_duas_opcoes(self):
+    def test_excluir_parcelada_mostra_a_exclusao_integral(self):
+        """Exclusão integral (10/12/2026): identificação, mensagem, as duas opções sem pré-seleção e as
+        faturas afetadas (antes da escolha, sem efeito)."""
         pagina = self.abrir()
         self.abrir_detalhes(pagina)
         self.clicar(pagina, self.por_data(pagina, f"f1_excluir_compra_{self.tv}"))
         dialogo = self.dialogo(pagina)
-        self.assertIn("TV: R$ 100,00 na fatura de setembro de 2026 (parcela 1 de 3).", self.textos(pagina, dialogo))
-        em_diante = self.textos(pagina, self.por_data(pagina, "f1_efeito_excluir_em_diante", raiz=dialogo))
-        self.assertEqual(em_diante[:2], ["Este mês em diante", "Remove 3 parcelas (R$ 300,00)."])
+        self.assertEqual(dialogo.title.value, "Excluir compra parcelada?")
+        textos = self.textos(pagina, dialogo)
+        self.assertIn("TV", textos)
+        self.assertIn("3 parcelas de R$ 100,00", textos)
+        self.assertIn("Valor total: R$ 300,00", textos)
+        self.assertIn("Uma parcela não pode ser excluída individualmente. Deseja excluir esta compra parcelada?",
+                      textos)
+        self.assertIn("Como deseja ajustar as faturas?", textos)
+        for chave in ("descontar", "manter"):
+            self.assertIsNotNone(self.por_data(pagina, f"f1_opcao_{chave}", raiz=dialogo))
+        self.assertIsNone(self.por_data(pagina, "f1_opcoes_excluir_parcelada", raiz=dialogo).value)
+        for competencia in ("2026-09", "2026-10", "2026-11"):
+            self.assertIsNotNone(self.por_data(pagina, f"f1_fatura_afetada_{competencia}", raiz=dialogo))
+        self.assertIsNotNone(self.por_data(pagina, "f1_escolha_para_ver_efeito", raiz=dialogo))
+        self.assertIn("Todas as parcelas serão excluídas. Os pagamentos registrados nas faturas serão preservados. "
+                      "As faturas estimadas que ficarem vazias e sem registros de pagamento serão removidas.", textos)
+        self.clicar(pagina, self.botao_no_dialogo(pagina, "Cancelar"))
+        self.assertEqual(self.contar_compras("TV"), 3)
 
-    def test_opcao_que_seria_recusada_aparece_com_o_motivo_e_sem_botao(self):
+    def test_parcelada_com_pagamento_pode_ser_excluida_por_inteiro(self):
+        """Antes (D5, 8.3) a exclusão era recusada sem botão; agora a fatura com pagamento é só indicada,
+        com a prévia financeira da opção escolhida."""
         pagina = self.abrir()
         supercontas.registrar_pagamento_da_fatura(self.sc, "2026-10", 10000)   # previsão de outubro: 140
         self.abrir_detalhes(pagina)
         self.clicar(pagina, self.por_data(pagina, "f1_proxima_fatura"))
         self.clicar(pagina, self.por_data(pagina, f"f1_excluir_compra_{self.tv_em('2026-10')}"))
         dialogo = self.dialogo(pagina)
-        # "Somente este mês" de uma parcela é recusado pela F1-14; D5 (8.3): "Este mês em diante" a partir de
-        # outubro (fatura com pagamento) é recusado por inteiro, com a parcela a partir da qual é possível.
-        motivo = ("Não é possível: Uma parcela não pode ser excluída sozinha. Para parar as próximas parcelas, "
-                  "cancele a compra parcelada.")
-        self.assertIn(motivo, self.textos(pagina, self.por_data(pagina, "f1_efeito_excluir_somente", raiz=dialogo)))
-        em_diante = " ".join(self.textos(pagina, self.por_data(pagina, "f1_efeito_excluir_em_diante", raiz=dialogo)))
-        self.assertIn("Comece o cancelamento na parcela 3 de 3", em_diante)
-        self.assertEqual([a.content for a in dialogo.actions], ["Cancelar"])
+        outubro = self.por_data(pagina, "f1_fatura_afetada_2026-10", raiz=dialogo)
+        self.assertIn("Com registros de pagamento", self.textos(pagina, outubro))
+        self.clicar(pagina, self.por_data(pagina, "f1_opcao_descontar", raiz=dialogo))
+        outubro = self.por_data(pagina, "f1_fatura_afetada_2026-10", raiz=dialogo)
+        texto = " ".join(self.textos(pagina, outubro))
+        for trecho in ("Total atual R$ 140,00", "Total após a exclusão R$ 40,00", "Total pago R$ 100,00",
+                       "Saldo devedor R$ 0,00", "Valor pago excedente R$ 60,00", "Situação após a exclusão Paga"):
+            self.assertIn(trecho, texto)
+        self.clicar(pagina, self.por_data(pagina, "f1_opcao_manter", raiz=dialogo))
+        texto = " ".join(self.textos(pagina, self.por_data(pagina, "f1_fatura_afetada_2026-10", raiz=dialogo)))
+        for trecho in ("Total após a exclusão R$ 140,00", "Saldo devedor R$ 40,00", "Situação após a exclusão Pendente",
+                       "o total fica fixado em R$ 140,00"):
+            self.assertIn(trecho, texto)
+        self.assertNotIn("Valor pago excedente", texto)
+        registros = self.consultar("SELECT * FROM pp_pagamentos ORDER BY id")
+        self.clicar(pagina, self.botao_no_dialogo(pagina, "Excluir compra"))
+        self.assertEqual(self.contar_compras("TV"), 0)
+        self.assertEqual(self.consultar("SELECT * FROM pp_pagamentos ORDER BY id"), registros)
+        self.assertEqual(supercontas.obter_fatura(self.sc, "2026-10")["total"], 140.0)
 
     def test_editar_superconta_confirma_no_padrao_de_editar_conta(self):
         pagina = self.abrir()

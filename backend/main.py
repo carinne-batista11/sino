@@ -3502,6 +3502,14 @@ def main(page: ft.Page):
         texto_total = ft.Text(f"Total pago: {formatar_moeda(pagamentos.reais(situacao['pago_centavos']))}",
                               size=15 if largo else 14, weight=ft.FontWeight.BOLD,
                               color=cores.texto_principal, data="pp_total_pago")
+        # Exclusão integral da parcelada (10/12/2026): pago acima do total da fatura, só informado
+        # (nunca aparece numa conta comum, em que o pago não passa do valor).
+        excedente = situacao.get("pago_acima_do_total_centavos", 0)
+        if excedente > 0:
+            texto_total = ft.Column(spacing=2, horizontal_alignment=ft.CrossAxisAlignment.END if largo else None,
+                                    controls=[texto_total, ft.Text(
+                                        f"Valor pago excedente: {formatar_moeda(pagamentos.reais(excedente))}",
+                                        size=13, color=cores.texto_secundario, data="pp_valor_pago_excedente")])
         if largo:
             cabecalho = ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                controls=[icone, ft.Container(expand=True, content=titulo), texto_total])
@@ -11114,12 +11122,390 @@ def main(page: ft.Page):
             actions=acoes,
         ))
 
+    def f1_valores_das_parcelas(valores):
+        """"6 × R$ 100,00" ou, com diferença de centavos, "R$ 28,05 + 35 × R$ 27,77" (sequências iguais
+        agrupadas, na ordem das parcelas)."""
+        grupos = []
+        for valor in valores:
+            if grupos and database.centavos_de(grupos[-1][0]) == database.centavos_de(valor):
+                grupos[-1][1] += 1
+            else:
+                grupos.append([valor, 1])
+        return " + ".join(formatar_moeda(v) if n == 1 else f"{n} × {formatar_moeda(v)}" for v, n in grupos)
+
+    F1_SITUACAO_DA_FATURA = {"pago": "Paga", "pendente": "Pendente", "atrasado": "Atrasada"}
+
+    # Componentes das prévias de parcelada (P01 exclusão integral, P02 alteração da primeira fatura).
+    def f1_texto_da_previa(valor, tamanho=13, cor=None, negrito=False, data=None):
+        return ft.Text(valor, size=tamanho, color=cor or cores.texto_secundario, data=data,
+                       weight=ft.FontWeight.BOLD if negrito else None)
+
+    def f1_identificacao_da_parcelada(dados):
+        """Cartão com o nome, a quantidade e o valor das parcelas (diferença de centavos) e o valor total."""
+        moeda = lambda valor: f1_sem_quebrar_moeda(formatar_moeda(valor))  # noqa: E731
+        quantidade = len(dados["parcelas"])
+        valores = [p["valor"] for p in dados["parcelas"]]
+        completa = quantidade == dados["quantidade"]
+        if len({database.centavos_de(v) for v in valores}) == 1:
+            # P02-AV01 (10/12/2026): valores iguais -- "6 parcelas de R$ 100,00" (sem "6 × R$ 100,00").
+            texto_parcelas = (f"{quantidade} parcelas de {formatar_moeda(valores[0])}" if completa else
+                              f"{quantidade} parcelas de {formatar_moeda(valores[0])} (restantes de "
+                              f"{dados['quantidade']})")
+        else:  # diferença de centavos: os valores individuais, como "R$ 28,05 + 35 × R$ 27,77"
+            texto_parcelas = (f"{quantidade} parcelas" if completa else
+                              f"{quantidade} parcelas restantes de {dados['quantidade']}")
+            texto_parcelas += f": {f1_valores_das_parcelas(valores)}"
+        return ft.Container(
+            data="f1_identificacao_parcelada", border=ft.Border.all(1, cores.borda_suave), border_radius=10,
+            padding=12, content=ft.Column(spacing=4, controls=[
+                f1_texto_da_previa(dados["nome"], 15, cores.texto_principal, True),
+                f1_texto_da_previa(f1_sem_quebrar_moeda(texto_parcelas), data="f1_parcelas_da_compra"),
+                f1_texto_da_previa(f"Valor total: {moeda(dados['valor_total'])}", 13, cores.texto_principal, True,
+                                   data="f1_valor_total_da_compra"),
+            ]))
+
+    def f1_linha_de_valor_da_previa(rotulo, valor, destaque=False, data=None):
+        return ft.Row(spacing=8, data=data, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+            ft.Text(rotulo, size=13, color=cores.texto_secundario, expand=True),
+            ft.Text(valor, size=13, color=cores.texto_principal, weight=ft.FontWeight.BOLD if destaque else None)])
+
+    def f1_selo_da_previa(texto_do_selo="Com registros de pagamento", icone=ft.Icons.RECEIPT_LONG_OUTLINED,
+                          cor=None, data=None):
+        cor = cor or cores.acao_primaria
+        return ft.Row(spacing=4, data=data, controls=[
+            ft.Icon(icone, size=16, color=cor),
+            ft.Text(texto_do_selo, size=12, color=cor, weight=ft.FontWeight.BOLD, expand=True)])
+
+    def f1_cartao_da_previa(competencia, cabecalho, corpo):
+        return ft.Container(
+            data=f"f1_fatura_afetada_{competencia}", border=ft.Border.all(1, cores.borda_suave),
+            border_radius=10, padding=10,
+            content=ft.Column(spacing=4, controls=cabecalho + ([ft.Divider(height=8, color=cores.borda_suave)]
+                                                               + corpo if corpo else [])))
+
+    def f1_excluir_parcelada(lancamento, ao_concluir):
+        """Exclusão integral da compra parcelada (10/12/2026; diálogo aprovado pela autora): todas as
+        parcelas saem; "Descontar do total" ou "Manter o total", sem opção pré-selecionada; prévia de
+        cada fatura afetada (supercontas.previa_exclusao_parcelada, as duas opções calculadas ao abrir --
+        a escolha só troca a lista); "Excluir compra" habilitado só com uma opção válida escolhida.
+        Os pagamentos e estornos ficam como estão."""
+        try:
+            previa = supercontas.previa_exclusao_parcelada(lancamento["id"])
+        except (supercontas.SupercontaError, database.ValorMenorQuePagoError) as recusa:
+            mostrar_aviso_pagamentos(f"Não foi possível preparar a exclusão: {f1_motivo_da_recusa(recusa)}",
+                                     titulo="Nada foi excluído")
+            return
+        escolha = {"ajuste": None}
+        moeda = lambda valor: f1_sem_quebrar_moeda(formatar_moeda(valor))  # noqa: E731
+
+        texto = f1_texto_da_previa
+        identificacao = f1_identificacao_da_parcelada(previa)
+        mensagem = texto("Uma parcela não pode ser excluída individualmente. Deseja excluir esta compra parcelada?",
+                         14, cores.texto_principal, data="f1_mensagem_excluir_parcelada")
+
+        # Opções (RadioGroup: teclado e leitor de tela; o cartão inteiro também seleciona).
+        opcoes = (("descontar", "Descontar do total", "Exclui a compra e reduz o valor total das faturas afetadas."),
+                  ("manter", "Manter o total", "Exclui apenas o detalhamento da compra, mantendo o valor total das "
+                                               "faturas informadas."))
+        cartoes = ft.Column(spacing=8)
+        grupo = ft.RadioGroup(content=cartoes, data="f1_opcoes_excluir_parcelada",
+                              on_change=lambda e: selecionar(e.control.value))
+
+        def montar_opcoes():
+            cartoes.controls = []
+            for chave, titulo, explicacao in opcoes:
+                recusa = previa["opcoes"][chave].get("recusa")
+                marcada = escolha["ajuste"] == chave
+                linhas = [texto(titulo, 14, cores.texto_principal if not recusa else cores.texto_secundario, True),
+                          texto(explicacao)]
+                if recusa:
+                    linhas.append(texto(f"Não disponível: {recusa}", 12, cores.texto_erro,
+                                        data=f"f1_recusa_{chave}"))
+                cartoes.controls.append(ft.Container(
+                    data=f"f1_opcao_{chave}", border_radius=10, padding=ft.Padding.only(left=4, top=8, right=12,
+                                                                                         bottom=8),
+                    border=ft.Border.all(2 if marcada else 1, cores.acao_primaria if marcada else cores.borda_suave),
+                    on_click=None if recusa else (lambda e, c=chave: selecionar(c)),
+                    content=ft.Row(spacing=4, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+                        ft.Radio(value=chave, disabled=bool(recusa),
+                                 fill_color=cores.texto_secundario if recusa else cores.acao_primaria,
+                                 data=f"f1_radio_{chave}"),
+                        ft.Column(expand=True, spacing=2, controls=linhas),
+                    ])))
+
+        # Faturas afetadas.
+        lista = ft.Column(spacing=8, data="f1_faturas_afetadas", horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        rodape_da_lista = texto("", 12, data="f1_competencia_inicial_exclusao")
+
+        linha_de_valor = f1_linha_de_valor_da_previa
+
+        def item_da_fatura(f, com_efeito):
+            a, d = f["antes"], f["depois"]
+            registros = a is not None and a["registros"]
+            parcelas = ", ".join(f"{texto_parcela((pos, previa['quantidade']))} ({moeda(valor)})"
+                                 for pos, valor in f["parcelas"])
+            cabecalho = [texto(f1_nome_competencia(f["competencia"]), 14, cores.texto_principal, True),
+                         texto(parcelas)]
+            if registros:
+                cabecalho.append(f1_selo_da_previa())
+            corpo = []
+            if not com_efeito or a is None:
+                pass
+            elif f["removida"]:
+                corpo.append(texto("A fatura estimada fica vazia e é removida.", data="f1_efeito_removida"))
+            elif registros:
+                corpo += [
+                    linha_de_valor("Total atual", moeda(a["total"])),
+                    linha_de_valor("Total após a exclusão", moeda(d["total"]), True),
+                    linha_de_valor("Total pago", moeda(d["pago"])),
+                    linha_de_valor("Saldo devedor", moeda(d["saldo"])),
+                ]
+                if d["pago_acima_do_total"] > 0:
+                    corpo.append(linha_de_valor("Valor pago excedente", moeda(d["pago_acima_do_total"]),
+                                                data="f1_valor_pago_excedente"))
+                corpo.append(linha_de_valor("Situação após a exclusão", F1_SITUACAO_DA_FATURA[d["status"]], True,
+                                            data="f1_situacao_apos_exclusao"))
+            elif a["estimativa"]:
+                corpo.append(texto(f"Previsão: {moeda(a['total'])} → {moeda(d['total'])}."))
+            else:
+                corpo.append(texto(f"Total: {moeda(a['total'])} → {moeda(d['total'])}."))
+            if com_efeito and a is not None and d is not None:
+                if f["fixada"]:
+                    corpo.append(texto(f"Fatura estimada com pagamento: o total fica fixado em {moeda(d['total'])}, "
+                                       f"e {moeda(f['valor'])} passam para compras não detalhadas.",
+                                       12, cores.texto_principal, data="f1_efeito_fixada"))
+                elif f["voltou_a_estimativa"]:
+                    corpo.append(texto("O total informado chega a R$ 0,00, e a fatura volta a ser estimada.", 12,
+                                       cores.texto_principal, data="f1_efeito_voltou_a_estimativa"))
+                elif (not a["estimativa"] and not d["estimativa"] and d["nao_detalhado"] is not None
+                      and a["nao_detalhado"] is not None and d["nao_detalhado"] > a["nao_detalhado"]):
+                    corpo.append(texto(f"{moeda(d['nao_detalhado'] - a['nao_detalhado'])} passam para compras "
+                                       "não detalhadas.", 12, data="f1_efeito_nao_detalhado"))
+            return f1_cartao_da_previa(f["competencia"], cabecalho, corpo)
+
+        def montar_lista():
+            dados = previa["opcoes"].get(escolha["ajuste"]) if escolha["ajuste"] else None
+            faturas = dados["faturas"] if dados else previa["opcoes"]["manter"].get(
+                "faturas", previa["opcoes"]["descontar"].get("faturas", []))
+            # Antes da escolha: só competência, parcela, valor e registros de pagamento.
+            lista.controls = [item_da_fatura(f, dados is not None) for f in faturas]
+            if dados is None:
+                lista.controls.insert(0, texto("Escolha uma opção para ver o efeito em cada fatura.", 12,
+                                               data="f1_escolha_para_ver_efeito"))
+            # AV01 (10/12/2026): a lista cresce com o conteúdo; a única rolagem é a do diálogo
+            # (scrollable), com Cancelar e Excluir compra fixos no rodapé (actions do AlertDialog).
+            inicial = dados["competencia_inicial"] if dados else None
+            rodape_da_lista.value = (f"A superconta passa a começar em {f1_nome_competencia(inicial[1]).lower()}."
+                                     if inicial and inicial[0] != inicial[1] else "")
+            rodape_da_lista.visible = bool(rodape_da_lista.value)
+
+        aviso = ft.Container(
+            data="f1_aviso_excluir_parcelada", bgcolor=cores.fundo_pagina, border_radius=10, padding=10,
+            content=ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+                ft.Icon(ft.Icons.INFO_OUTLINE, size=18, color=cores.texto_secundario),
+                ft.Text("Todas as parcelas serão excluídas. Os pagamentos registrados nas faturas serão preservados. "
+                        "As faturas estimadas que ficarem vazias e sem registros de pagamento serão removidas.",
+                        size=12, color=cores.texto_principal, expand=True)]))
+
+        def estilo_do_botao():
+            pronto = escolha["ajuste"] is not None and "faturas" in previa["opcoes"][escolha["ajuste"]]
+            botao_excluir.disabled = not pronto
+            botao_excluir.bgcolor = cores.acao_destrutiva if pronto else cores.botao_desabilitado_fundo
+            botao_excluir.color = cores.texto_sobre_acao if pronto else cores.botao_desabilitado_texto
+
+        def selecionar(chave):
+            if chave not in previa["opcoes"] or previa["opcoes"][chave].get("recusa"):
+                return
+            escolha["ajuste"] = chave
+            grupo.value = chave
+            montar_opcoes()
+            montar_lista()
+            estilo_do_botao()
+            page.update()
+
+        def excluir(e):
+            if botao_excluir.disabled or escolha["ajuste"] is None:
+                return
+            botao_excluir.disabled = True  # um clique só
+            page.pop_dialog()
+            try:
+                supercontas.excluir_parcelada(lancamento["id"], escolha["ajuste"])
+            except (supercontas.SupercontaError, database.ValorMenorQuePagoError) as recusa:
+                mostrar_aviso_pagamentos(f"Não foi possível excluir: {f1_motivo_da_recusa(recusa)}",
+                                         titulo="Nada foi excluído")
+                return
+            ao_concluir()
+
+        botao_excluir = ft.Button(content="Excluir compra", data="f1_confirmar_excluir_parcelada", on_click=excluir)
+        cancelar = ft.TextButton(content="Cancelar", data="f1_cancelar_excluir_parcelada",
+                                 on_click=lambda e: page.pop_dialog(),
+                                 style=ft.ButtonStyle(color=cores.acao_primaria))
+        montar_opcoes()
+        montar_lista()
+        estilo_do_botao()
+        page.show_dialog(ft.AlertDialog(
+            modal=True, bgcolor=cores.fundo_dialogo, data="f1_dialogo_excluir_parcelada", scrollable=True,
+            title=ft.Text("Excluir compra parcelada?", color=cores.texto_principal),
+            content=ft.Column(tight=True, spacing=12, width=460, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                              controls=[
+                identificacao, mensagem,
+                texto("Como deseja ajustar as faturas?", 14, cores.texto_principal, True),
+                grupo,
+                texto("Faturas afetadas", 14, cores.texto_principal, True),
+                lista, rodape_da_lista, aviso]),
+            actions=[cancelar, botao_excluir]))
+
+    F1_GRUPO_DA_FATURA = {"deixa": ("Deixa de receber parcela", ft.Icons.REMOVE_CIRCLE_OUTLINE),
+                          "continua": ("Continua com parcela", ft.Icons.SWAP_HORIZ),
+                          "recebe": ("Passa a receber parcela", ft.Icons.ADD_CIRCLE_OUTLINE)}
+
+    def f1_alterar_primeira_fatura(conta_id, ao_concluir):
+        """P02 (10/12/2026): "Alterar primeira fatura" da compra parcelada. Mês e Ano da nova primeira fatura;
+        a cada escolha, a prévia (supercontas.previa_alteracao_primeira_fatura: a própria operação, desfeita)
+        de cada fatura afetada; "Confirmar alteração" só com uma competência diferente e uma prévia sem recusa.
+        Regra única: os totais informados não mudam. Uma só rolagem (AV01), botões no rodapé.
+        `ao_concluir(nova)` depois de gravar."""
+        atual = supercontas.obter_lancamento(conta_id)["primeira_competencia"]
+        base = supercontas.previa_alteracao_primeira_fatura(conta_id, atual)  # recusa (mesma): só os dados
+        escolha = {"nova": atual, "previa": None}
+        moeda = lambda valor: f1_sem_quebrar_moeda(formatar_moeda(valor))  # noqa: E731
+        texto = f1_texto_da_previa
+        linha = f1_linha_de_valor_da_previa
+
+        def parcelas_em(lista):
+            return ", ".join(f"{texto_parcela((pos, base['quantidade']))} ({moeda(valor)})" for pos, valor in lista)
+
+        def item_da_fatura(f):
+            a, d = f["antes"], f["depois"]
+            rotulo, icone = F1_GRUPO_DA_FATURA[f["grupo"]]
+            cabecalho = [texto(f1_nome_competencia(f["competencia"]), 14, cores.texto_principal, True),
+                         f1_selo_da_previa(rotulo, icone, cores.texto_secundario, data=f"f1_grupo_{f['grupo']}")]
+            antes_p = parcelas_em(f["antes_parcelas"]) or "Sem parcela"
+            depois_p = parcelas_em(f["depois_parcelas"]) or "sem parcela"
+            cabecalho.append(texto(f1_sem_quebrar_moeda(f"{antes_p} → {depois_p}"), data="f1_parcelas_antes_depois"))
+            if (a is not None and a["registros"]) or (d is not None and d["registros"]):
+                cabecalho.append(f1_selo_da_previa())
+            corpo = []
+            if f["removida"]:
+                corpo.append(texto("A fatura estimada fica vazia e é removida.", data="f1_efeito_removida"))
+            elif f["criada"]:
+                corpo.append(texto(f"Uma fatura estimada é criada: {moeda(d['total'])}.", data="f1_efeito_criada"))
+            elif f["sem_alteracao_financeira"]:
+                corpo.append(texto(f"Sem alteração financeira: total {moeda(d['total'])}, "
+                                   f"{F1_SITUACAO_DA_FATURA[d['status']].lower()}.", data="f1_sem_alteracao"))
+            elif a["registros"] or a["pago"] > 0 or d["pago"] > 0:
+                corpo += [linha("Total atual", moeda(a["total"])),
+                          linha("Total após a alteração", moeda(d["total"]), True),
+                          linha("Valor detalhado", f"{moeda(a['compras'])} → {moeda(d['compras'])}")]
+                if d["nao_detalhado"] is not None:
+                    corpo.append(linha("Compras não detalhadas",
+                                       f"{moeda(a['nao_detalhado'] or 0)} → {moeda(d['nao_detalhado'])}"))
+                corpo += [linha("Total pago", moeda(d["pago"])), linha("Saldo devedor", moeda(d["saldo"]))]
+                if d["pago_acima_do_total"] > 0:
+                    corpo.append(linha("Valor pago excedente", moeda(d["pago_acima_do_total"]),
+                                       data="f1_valor_pago_excedente"))
+                corpo.append(linha("Situação após a alteração", F1_SITUACAO_DA_FATURA[d["status"]], True,
+                                   data="f1_situacao_apos_alteracao"))
+            elif a["estimativa"] and d["estimativa"]:
+                corpo.append(texto(f"Previsão: {moeda(a['total'])} → {moeda(d['total'])}."))
+            else:
+                corpo += [linha("Total da fatura", f"{moeda(d['total'])} (não muda)"),
+                          linha("Valor detalhado", f"{moeda(a['compras'])} → {moeda(d['compras'])}"),
+                          linha("Compras não detalhadas", f"{moeda(a['nao_detalhado'] or 0)} → "
+                                                          f"{moeda(d['nao_detalhado'] or 0)}")]
+            if f["fixada"]:
+                corpo.append(texto(f"Fatura estimada com pagamento: o total fica fixado em {moeda(d['total'])}, e o "
+                                   "valor da parcela que sai passa para compras não detalhadas.", 12,
+                                   cores.texto_principal, data="f1_efeito_fixada"))
+            return f1_cartao_da_previa(f["competencia"], cabecalho, corpo)
+
+        lista = ft.Column(spacing=8, data="f1_faturas_afetadas", horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        recusa = texto("", 13, cores.texto_erro, data="f1_recusa_alteracao")
+        rodape_da_lista = texto("", 12, data="f1_competencia_inicial_alteracao")
+
+        def montar():
+            previa = escolha["previa"]
+            recusa.visible = bool(previa and "recusa" in previa)
+            recusa.value = f"Não é possível: {previa['recusa']}" if recusa.visible else ""
+            if previa is None:
+                lista.controls = [texto("Escolha a nova primeira fatura para ver o efeito em cada fatura.", 12,
+                                        data="f1_escolha_para_ver_efeito")]
+            elif "recusa" in previa:
+                lista.controls = []
+            else:
+                lista.controls = [item_da_fatura(f) for f in previa["faturas"]]
+            inicial = previa.get("competencia_inicial") if previa else None
+            rodape_da_lista.value = (f"A superconta passa a começar em {f1_nome_competencia(inicial[1]).lower()}."
+                                     if inicial and inicial[0] != inicial[1] else "")
+            rodape_da_lista.visible = bool(rodape_da_lista.value)
+            pronto = previa is not None and "faturas" in previa
+            botao_confirmar.disabled = not pronto
+            botao_confirmar.bgcolor = cores.acao_primaria if pronto else cores.botao_desabilitado_fundo
+            botao_confirmar.color = cores.texto_sobre_acao if pronto else cores.botao_desabilitado_texto
+
+        def selecionar(nova):
+            escolha["nova"] = nova
+            if nova == atual:
+                escolha["previa"] = None
+            else:
+                try:
+                    escolha["previa"] = supercontas.previa_alteracao_primeira_fatura(conta_id, nova)
+                except (supercontas.SupercontaError, database.ValorMenorQuePagoError) as erro_da_previa:
+                    escolha["previa"] = {"recusa": f1_motivo_da_recusa(erro_da_previa)}
+            montar()
+            page.update()
+
+        def confirmar(e):
+            if botao_confirmar.disabled or escolha["previa"] is None or "faturas" not in escolha["previa"]:
+                return
+            botao_confirmar.disabled = True  # um clique só
+            page.pop_dialog()
+            try:
+                supercontas.alterar_primeira_fatura(conta_id, escolha["nova"])
+            except (supercontas.SupercontaError, database.ValorMenorQuePagoError) as erro_ao_gravar:
+                mostrar_aviso_pagamentos(f"Não foi possível alterar: {f1_motivo_da_recusa(erro_ao_gravar)}",
+                                         titulo="Nada foi alterado")
+                return
+            ao_concluir(escolha["nova"])
+
+        linha_mes_ano, _, _ = f1_seletor_mes_ano(atual, ao_mudar=selecionar)
+        aviso = ft.Container(
+            data="f1_aviso_alterar_primeira_fatura", bgcolor=cores.fundo_pagina, border_radius=10, padding=10,
+            content=ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+                ft.Icon(ft.Icons.INFO_OUTLINE, size=18, color=cores.texto_secundario),
+                ft.Text("Todas as parcelas mudam de fatura juntas. Nome, categoria, descrição, data da compra, valores "
+                        "e numeração continuam os mesmos. Os totais informados não mudam: a parcela que sai passa a "
+                        "compras não detalhadas, e a que entra usa as compras não detalhadas da fatura. Os pagamentos "
+                        "ficam nas faturas em que foram registrados.", size=12, color=cores.texto_principal,
+                        expand=True)]))
+        botao_confirmar = ft.Button(content="Confirmar alteração", data="f1_confirmar_alteracao_primeira_fatura",
+                                    on_click=confirmar)
+        cancelar = ft.TextButton(content="Cancelar", data="f1_cancelar_alteracao_primeira_fatura",
+                                 on_click=lambda e: page.pop_dialog(), style=ft.ButtonStyle(color=cores.acao_primaria))
+        montar()
+        page.show_dialog(ft.AlertDialog(
+            modal=True, bgcolor=cores.fundo_dialogo, data="f1_dialogo_alterar_primeira_fatura", scrollable=True,
+            title=ft.Text("Alterar primeira fatura", color=cores.texto_principal),
+            content=ft.Column(tight=True, spacing=12, width=460, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                              controls=[
+                f1_identificacao_da_parcelada(base),
+                linha("Primeira fatura atual", f1_nome_competencia(atual), True, data="f1_primeira_fatura_atual"),
+                texto("Nova primeira fatura", 14, cores.texto_principal, True),
+                linha_mes_ano, recusa,
+                texto("Faturas afetadas", 14, cores.texto_principal, True),
+                lista, rodape_da_lista, aviso]),
+            actions=[cancelar, botao_confirmar]))
+
     def f1_excluir_compra(lancamento, ao_concluir):
         """Excluir compra pela regra vigente (o total informado da fatura fica e
         o valor da compra passa a não detalhado; numa previsão, o total cai).
         Antes de confirmar, mostra a compra, o valor e o efeito de cada opção,
         simulado numa cópia do banco; a opção que as regras recusariam aparece
-        com o motivo e sem botão (revisão de usabilidade, 03/11)."""
+        com o motivo e sem botão (revisão de usabilidade, 03/11).
+        Compra parcelada (10/12/2026): exclusão integral (f1_excluir_parcelada)."""
+        if lancamento["tipo"] == "parcelada":
+            f1_excluir_parcelada(lancamento, ao_concluir)
+            return
         serie = lancamento["serie_id"] is not None
         parcelada = lancamento["tipo"] == "parcelada"
         escopos = ("somente", "em_diante") if serie else ("somente",)
@@ -11643,9 +12029,11 @@ def main(page: ft.Page):
                                on_click=confirmar)],
         ))
 
-    def f1_dialogo_primeira_fatura(atual, ao_confirmar, foco, titulo="Primeira fatura"):
+    def f1_seletor_mes_ano(competencia, ao_mudar=None):
+        """Mês e Ano de uma competência ("AAAA-MM"): (linha, campo_mes, campo_ano). Etapa 1A: em janela
+        estreita, um sobre o outro. Usado na primeira fatura do cadastro e na P02 (alteração)."""
         ano_atual = date.today().year
-        ano, mes = atual["valor"].split("-")
+        ano, mes = competencia.split("-")
         campo_mes = ft.Dropdown(label="Mês", color=cores.texto_principal, expand=True, value=str(int(mes)),
                                 options=[ft.dropdown.Option(key=str(i), text=MESES_PT[i - 1]) for i in range(1, 13)],
                                 **estilo_lista())
@@ -11653,6 +12041,9 @@ def main(page: ft.Page):
                                 options=[ft.dropdown.Option(key=str(a), text=str(a))
                                          for a in range(min(ano_atual, int(ano)) - 2, max(ano_atual, int(ano)) + 11)],
                                 **estilo_lista())
+        if ao_mudar is not None:
+            campo_mes.on_select = campo_ano.on_select = lambda e: ao_mudar(
+                f"{int(campo_ano.value):04d}-{int(campo_mes.value):02d}")
 
         # Etapa 1A: em janela estreita, Mês e Ano um sobre o outro (como no diálogo de término da 6.13).
         estreita = isinstance(page.width, (int, float)) and 0 < page.width < 600
@@ -11661,6 +12052,10 @@ def main(page: ft.Page):
         linha_mes_ano = (ft.Column(spacing=12, controls=[campo_mes, campo_ano],
                                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
                          if estreita else ft.Row(spacing=8, controls=[campo_mes, campo_ano]))
+        return linha_mes_ano, campo_mes, campo_ano
+
+    def f1_dialogo_primeira_fatura(atual, ao_confirmar, foco, titulo="Primeira fatura"):
+        linha_mes_ano, campo_mes, campo_ano = f1_seletor_mes_ano(atual["valor"])
 
         def confirmar(e):
             atual["valor"] = f"{int(campo_ano.value):04d}-{int(campo_mes.value):02d}"
@@ -11684,6 +12079,8 @@ def main(page: ft.Page):
     F1_INFO_DATA_DA_COMPRA = ("Opcional e só informativa: não decide a fatura. Pode ser de outro mês que o da "
                               "fatura, mas não pode ser posterior a hoje.")
     F1_INFO_FATURA = "É a fatura que decide a cobrança. A data da compra é só informativa."
+    F1_INFO_PRIMEIRA_FATURA_PARCELADA = ("A primeira fatura determina o início do parcelamento. Sua alteração "
+                                         "redistribui todas as parcelas, sem modificar a data da compra.")
 
     def f1_erro_da_data_da_compra(data_escolhida):
         """Etapa 1B (Observação 10): a data da compra não pode ser posterior a hoje (data local)."""
@@ -12159,10 +12556,12 @@ def main(page: ft.Page):
         page.add(ft.Column(data="f1_registrar_compra", expand=True, spacing=0,
                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[area, rodape]))
 
-    def mostrar_editar_compra(conta_id, mes_inicio=None):
+    def mostrar_editar_compra(conta_id, mes_inicio=None, rascunho=None):
         """Editar compra: padrão de Editar conta 6.11, com as regras da compra
-        (sem vencimento próprio, tipo e primeira fatura fixos, novo total da
-        parcelada pela D6: todas as parcelas livres)."""
+        (sem vencimento próprio, tipo fixo, novo total da parcelada pela D6: todas
+        as parcelas livres). P02: na parcelada, o lápis da primeira fatura abre
+        "Alterar primeira fatura" (ação própria, gravada no diálogo); depois dela a
+        tela é remontada com `rascunho` -- os valores ainda não salvos dos campos."""
         page.overlay.clear()
         page.padding = 0
         try:
@@ -12199,7 +12598,8 @@ def main(page: ft.Page):
                 await campo.focus()
             return ao_clicar
 
-        campo_nome = ft.TextField(label="Nome da compra", value=l["nome"], color=cores.texto_principal,
+        campo_nome = ft.TextField(label="Nome da compra", value=rascunho["nome"] if rascunho else l["nome"],
+                                  color=cores.texto_principal,
                                   data="f1_nome_edicao_compra", **f1_estilo(ft.Icons.DESCRIPTION_OUTLINED))
         ajuda_valor = None
         if parcelada:
@@ -12211,7 +12611,8 @@ def main(page: ft.Page):
         elif l["tipo"] in ("mensal", "anual"):
             ajuda_valor = "Valor nesta fatura. Ao salvar, você escolhe se vale também para as próximas."
         campo_valor = ft.TextField(label=F1_ROTULO_VALOR[l["tipo"]],
-                                   value="" if pendente else f"{valor_original:.2f}".replace(".", ","),
+                                   value=(rascunho["valor"] if rascunho else
+                                          "" if pendente else f"{valor_original:.2f}".replace(".", ",")),
                                    hint_text=TEXTO_VALOR_PENDENTE if pendente else None,
                                    keyboard_type=ft.KeyboardType.NUMBER,
                                    color=cores.texto_principal, data="f1_valor_edicao_compra",
@@ -12226,7 +12627,8 @@ def main(page: ft.Page):
                 icone_com_nome(ft.Icons.EDIT_OUTLINED, "Editar categoria", cores.texto_secundario, 20)])
 
         campo_categoria = ft.Dropdown(
-            label="Categoria", value=str(categoria_original) if categoria_original is not None else "",
+            label="Categoria", value=(rascunho["categoria"] if rascunho else
+                                      str(categoria_original) if categoria_original is not None else ""),
             options=montar_opcoes_categoria(categoria_original), color=cores.texto_principal, expand=True, border_radius=RAIO_EDICAO,
             border_width=1, focused_border_width=2, text_size=15, disabled=l["nao_detalhado"],
             leading_icon=ft.Icon(ft.Icons.SELL_OUTLINED, size=20, color=cores.texto_secundario),
@@ -12240,7 +12642,8 @@ def main(page: ft.Page):
 
         def atualizar_nota_categoria():
             pass
-        campo_descricao = ft.TextField(label="Descrição (opcional)", value=l["descricao"] or "",
+        campo_descricao = ft.TextField(label="Descrição (opcional)",
+                                       value=rascunho["descricao"] if rascunho else (l["descricao"] or ""),
                                        hint_text=f"Até {limites.LIMITE_DESCRICAO} caracteres", multiline=True,
                                        min_lines=2, max_lines=8, color=cores.texto_principal,
                                        data="f1_descricao_edicao_compra", **f1_estilo(ft.Icons.NOTES))
@@ -12255,11 +12658,33 @@ def main(page: ft.Page):
                                       "O tipo não muda depois de registrada.", "Sobre o tipo da compra",
                                       "f1_info_tipo_edicao", "f1_informacao_compra"),
                                   **f1_estilo(ft.Icons.REPEAT))
+        if parcelada:
+            # P02: o lápis abre "Alterar primeira fatura" (gravada no próprio diálogo). Depois, a tela é
+            # remontada com o que já foi digitado nos outros campos e ainda não foi salvo.
+            def primeira_fatura_alterada(nova):
+                rascunho_atual = {"nome": campo_nome.value, "valor": campo_valor.value,
+                                  "categoria": campo_categoria.value, "descricao": campo_descricao.value,
+                                  "data_compra": data_compra["valor"].isoformat() if data_compra["valor"] else None}
+                mostrar_editar_compra(conta_id, mes_inicio, rascunho=rascunho_atual)
+                f1_dialogo_alteracao_salva(
+                    [f"A primeira fatura passou a ser {f1_nome_competencia(nova).lower()}.",
+                     "Todas as parcelas foram redistribuídas. A data da compra e os demais dados não mudaram."],
+                    lambda: None)
+
+            lapis_primeira = botao_lapis("Alterar primeira fatura",
+                                         lambda e: f1_alterar_primeira_fatura(conta_id, primeira_fatura_alterada))
+            lapis_primeira.data = "f1_alterar_primeira_fatura"
+            sufixo_primeira = ft.Row(tight=True, spacing=0, controls=[
+                botao_informacao(F1_INFO_PRIMEIRA_FATURA_PARCELADA, "Sobre a primeira fatura",
+                                 "f1_info_fatura_edicao", "f1_informacao_compra"),
+                lapis_primeira])
+        else:
+            sufixo_primeira = botao_informacao(F1_INFO_FATURA + " A fatura não muda depois de registrada.",
+                                               "Sobre a fatura da compra", "f1_info_fatura_edicao",
+                                               "f1_informacao_compra")
         campo_primeira = ft.TextField(label=F1_ROTULO_PRIMEIRA[l["tipo"]], value=f1_nome_competencia(l["primeira_competencia"]),
                                       read_only=True, can_request_focus=False, color=cores.texto_principal,
-                                      data="f1_primeira_fatura_edicao", suffix_icon=botao_informacao(
-                                          F1_INFO_FATURA + " A fatura não muda depois de registrada.",
-                                          "Sobre a fatura da compra", "f1_info_fatura_edicao", "f1_informacao_compra"),
+                                      data="f1_primeira_fatura_edicao", suffix_icon=sufixo_primeira,
                                       **f1_estilo(ft.Icons.CREDIT_CARD))
         erro = ft.Text("", color=cores.texto_erro, size=12)
         # Etapa 1B: a explicação do valor (parcelada/recorrente) fica no "i" do campo, antes do lápis.
@@ -12345,7 +12770,8 @@ def main(page: ft.Page):
             linhas.append(linha_previa("Prévia. Nenhuma alteração foi salva.", cor=cores.texto_secundario))
             previa.controls = linhas
 
-        campo_data, data_compra = f1_campo_data_da_compra(l["data_compra"], atualizar, lapis=True)
+        campo_data, data_compra = f1_campo_data_da_compra(rascunho["data_compra"] if rascunho else l["data_compra"],
+                                                          atualizar, lapis=True)
 
         def ao_mudar_categoria(e):
             if campo_categoria.value != SENTINELA_NOVA_CATEGORIA:

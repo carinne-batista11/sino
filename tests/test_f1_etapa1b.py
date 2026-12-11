@@ -93,11 +93,17 @@ class TestObservacao08Padronizacao(Base):
         self.digitar(pagina, nome, "TV da sala")
         self.assertEqual(self.com_data(pagina, "f1_contador_nome_edicao").value, "10/30")
         for data, trecho in (("f1_info_tipo_edicao", "O tipo não muda depois de registrada."),
-                             ("f1_info_fatura_edicao", "É a fatura que decide a cobrança."),
+                             # P02 (10/12/2026): na parcelada, o texto da primeira fatura alterável.
+                             ("f1_info_fatura_edicao", "A primeira fatura determina o início do parcelamento. Sua "
+                                                       "alteração redistribui todas as parcelas, sem modificar a "
+                                                       "data da compra."),
                              ("f1_info_valor_edicao", "nesta fatura"),
                              ("f1_info_data_da_compra", "não pode ser posterior a hoje"),
                              ("f1_info_categoria", "categoria da superconta")):
             self.assertIn(trecho, self.com_data(pagina, data).tooltip, data)
+        primeira = self.com_data(pagina, "f1_primeira_fatura_edicao")  # P02: "i" + lápis, como o valor
+        self.assertEqual([c.data for c in primeira.suffix_icon.controls],
+                         ["f1_info_fatura_edicao", "f1_alterar_primeira_fatura"])
 
     def test_editar_superconta_contadores_dentro_e_is(self):
         pagina = self.abrir()

@@ -157,7 +157,11 @@ def obter_situacao(conta_id):
         "conta_id": conta_id,
         "valor_centavos": valor_centavos,
         "pago_centavos": pago_centavos,
-        "saldo_centavos": valor_centavos - pago_centavos,
+        # O saldo nunca é negativo. O pago só passa do valor numa fatura de superconta depois da
+        # exclusão integral de uma compra parcelada (10/12/2026): a diferença é o "valor pago
+        # excedente", só calculado aqui (nunca gravado, sem crédito nem estorno automático).
+        "saldo_centavos": max(0, valor_centavos - pago_centavos),
+        "pago_acima_do_total_centavos": max(0, pago_centavos - valor_centavos),
         "status": ("atrasado" if vencimento < db.date.today().isoformat() else "pendente") if em_aberto else "pago",
         "data_pagamento": data_pagamento,
         "pago_parcialmente": em_aberto and registrados > 0,
@@ -188,14 +192,15 @@ def rotulos_para_exibir(situacao):
     `tipo` gravado, a origem do lançamento, nunca muda). Ativos: um único
     pagamento que cobre o valor da conta = integral; o que completou a
     quitação depois de outros = do saldo; os demais = parcial. Estornados
-    mantêm o rótulo de origem. {id: rótulo}."""
+    mantêm o rótulo de origem. {id: rótulo}. "Cobre" = igual ou maior: maior só
+    com valor pago excedente (exclusão integral da parcelada, 10/12/2026)."""
     ativos = situacao["ativos"]
     quitou = pagamento_que_quitou(situacao)
     rotulos = {}
     for p in situacao["pagamentos"]:
         if not p["ativo"]:
             rotulos[p["id"]] = TIPOS[p["tipo"]]
-        elif len(ativos) == 1 and p["valor_centavos"] == situacao["valor_centavos"]:
+        elif len(ativos) == 1 and p["valor_centavos"] >= situacao["valor_centavos"]:
             rotulos[p["id"]] = TIPOS["integral"]
         elif p["id"] == quitou:
             rotulos[p["id"]] = TIPOS["saldo"]
@@ -211,7 +216,7 @@ def previa_da_reversao(situacao, modo):
     revertido = (ultimo_lancado(ativos)["valor_centavos"] if modo == "ultimo"
                  else sum(p["valor_centavos"] for p in ativos))
     continua = situacao["pago_centavos"] - revertido
-    return revertido, continua, situacao["valor_centavos"] - continua
+    return revertido, continua, max(0, situacao["valor_centavos"] - continua)
 
 
 def _ativos_da_conta(cursor, conta_id):
@@ -250,6 +255,10 @@ def desfazer_pagamentos(conta_id, modo, ids_esperados):
             if cursor.rowcount != 1:
                 raise ReversaoDesatualizadaError()
         cursor.execute("UPDATE contas SET status = 'pendente', data_pagamento = NULL WHERE id = ?", (conta_id,))
+        # Com valor pago excedente (exclusão integral da parcelada, 10/12/2026), os ativos que restam
+        # podem ainda cobrir o valor: a situação vem deles, como em estornar_pagamento. Nas demais
+        # contas o último pagamento é o que completou o valor, e a conta fica pendente como antes.
+        db._sincronizar_quitacao(cursor, "id = ?", (conta_id,))
         cursor.execute("COMMIT;")
     except BaseException:
         db._reverter_transacao(conexao)
@@ -350,7 +359,10 @@ def editar_pagamento(pagamento_id, valor_centavos, data_pagamento, esperado):
         cursor = conexao.cursor()
         cursor.execute("BEGIN IMMEDIATE;")
         conta_id, valor_conta, pago = _pagamento_ativo(cursor, pagamento_id, esperado)
-        limite = valor_conta - (pago - esperado[0])
+        # Com valor pago excedente (exclusão integral da parcelada, 10/12/2026), o próprio valor atual
+        # continua aceito (corrigir só a data, ou reduzir); o excedente nunca aumenta. Sem excedente,
+        # valor_conta - (pago - esperado) já é >= esperado: a regra é a mesma de antes.
+        limite = max(valor_conta - (pago - esperado[0]), esperado[0])
         if valor_centavos > limite:
             raise PagamentosAcimaDoValorError(limite)
         cursor.execute(f"UPDATE {db.TABELA_PAGAMENTOS} SET valor_centavos = ?, data_pagamento = ? WHERE id = ?",

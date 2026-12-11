@@ -160,19 +160,22 @@ def _exigir_valor_cobre_pagamentos(cursor, valor, condicao, parametros, serie=Fa
 
 def _sincronizar_quitacao(cursor, condicao, parametros):
     """Status das contas filtradas que têm pagamentos ATIVOS, pelos próprios
-    pagamentos: soma = valor -> 'pago', com a data do pagamento que completou o
+    pagamentos: soma >= valor -> 'pago', com a data do pagamento que completou o
     valor (o último ativo na ordem de REGISTRO, não a maior data); soma < valor
     -> 'pendente', sem data. Contas sem pagamentos ativos (pagas antes da
-    Sino 6.10, sem registros) não são tocadas."""
+    Sino 6.10, sem registros) não são tocadas.
+    "soma > valor" só existe numa fatura de superconta depois da exclusão integral de
+    uma compra parcelada (10/12/2026, "valor pago excedente"); nas demais contas a soma
+    nunca passa do valor, e o resultado é o mesmo da comparação por igualdade."""
     if not _tabela_existe(cursor, TABELA_PAGAMENTOS):
         return
     ativos = f"FROM {TABELA_PAGAMENTOS} p WHERE p.conta_id = contas.id AND p.estornado_em IS NULL"
     cursor.execute(
         f"""
         UPDATE contas SET
-            status = CASE WHEN (SELECT SUM(p.valor_centavos) {ativos}) = CAST(ROUND(valor * 100) AS INTEGER)
+            status = CASE WHEN (SELECT SUM(p.valor_centavos) {ativos}) >= CAST(ROUND(valor * 100) AS INTEGER)
                           THEN 'pago' ELSE 'pendente' END,
-            data_pagamento = CASE WHEN (SELECT SUM(p.valor_centavos) {ativos}) = CAST(ROUND(valor * 100) AS INTEGER)
+            data_pagamento = CASE WHEN (SELECT SUM(p.valor_centavos) {ativos}) >= CAST(ROUND(valor * 100) AS INTEGER)
                                   THEN (SELECT p.data_pagamento {ativos} ORDER BY p.id DESC LIMIT 1) END
         WHERE ({condicao}) AND EXISTS (SELECT 1 {ativos})
         """,

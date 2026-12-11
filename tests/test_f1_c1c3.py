@@ -8,7 +8,8 @@ Só textos: status, saldo, pagamentos e bloqueios continuam os mesmos (D1, D2, D
   C2 pendência + excedente juntos: o aviso das pendentes não oferece mais a quitação pelo total conhecido;
      orienta a revisar o total antes da quitação integral (que continua bloqueada, D4).
   C3 "somente este mês" com parcela: recusa definitiva com orientação (lixeira da compra parcelada ->
-     "Este mês em diante"), sem "Pendente de autorização".
+     "Excluir compra", desde a exclusão integral de 10/12/2026; antes, "Este mês em diante"), sem
+     "Pendente de autorização".
 
 Hoje fixo nos testes: 15/09/2026.
 """
@@ -212,15 +213,15 @@ class TestC3ParcelaSemExclusaoIsolada(Dados):
         texto = str(erro)
         self.assertTrue(texto.startswith("Não é possível excluir somente este mês. A fatura tem parcela de compra "
                                          "parcelada, e uma parcela não pode ser excluída sozinha."), texto)
-        self.assertIn("use a lixeira da compra parcelada em “Compras relacionadas” e escolha “Este mês em diante”",
+        self.assertIn("use a lixeira da compra parcelada em “Compras relacionadas” e escolha “Excluir compra”",
                       texto)
         self.assertTrue(texto.endswith("Nada foi excluído."))
         self.assertNotIn("autoriza", texto.lower())
         self.assertNotIn("decisão", texto.lower())
 
-    def test_caminho_indicado_existe(self):  # "Este mês em diante" da compra parcelada continua disponível
-        supercontas.excluir_lancamento(self.ids("Geladeira")["2026-11"], "em_diante")
-        self.assertEqual(sorted(self.ids("Geladeira")), ["2026-10"])
+    def test_caminho_indicado_existe(self):  # 10/12/2026: "Excluir compra" (exclusão integral da parcelada)
+        supercontas.excluir_parcelada(self.ids("Geladeira")["2026-11"], "manter")
+        self.assertEqual(sorted(self.ids("Geladeira")), [])
 
 
 class TestC3Tela(BaseC1C3):
@@ -232,18 +233,18 @@ class TestC3Tela(BaseC1C3):
         dialogo = self.dialogo(pagina)
         aviso = self.texto(pagina, self.por_data(pagina, "f1_aviso_exclusao_pendente", raiz=dialogo))
         self.assertEqual(aviso, "Somente este mês: não é possível. A fatura tem parcela de compra parcelada, e uma "
-                                "parcela não pode ser excluída sozinha. Para cancelar as parcelas restantes, use a "
-                                "lixeira da compra parcelada em “Compras relacionadas” e escolha “Este mês em "
-                                "diante”.")
+                                "parcela não pode ser excluída sozinha. Para corrigir um lançamento, use a "
+                                "lixeira da compra parcelada em “Compras relacionadas” e escolha “Excluir "
+                                "compra”.")
         self.assertNotIn("autoriza", self.texto(pagina, dialogo).lower())
         self.assertEqual([a.content for a in dialogo.actions], ["Cancelar", "Este mês em diante"])  # bloqueio mantido
         self.clicar(pagina, self.botao_no_dialogo(pagina, "Cancelar"))
         self.assertEqual(self.foto(), antes)
-        # O caminho indicado: lixeira da compra parcelada -> "Este mês em diante".
+        # O caminho indicado: lixeira da compra parcelada -> "Excluir compra" (10/12/2026).
         tv_out = db.conectar().execute("SELECT id FROM contas WHERE nome = 'TV' AND data_vencimento LIKE "
                                        "'2026-10%'").fetchone()[0]
         self.clicar(pagina, self.por_data(pagina, f"f1_excluir_compra_{tv_out}"))
-        self.assertIn("Este mês em diante", [a.content for a in self.dialogo(pagina).actions])
+        self.assertIn("Excluir compra", [a.content for a in self.dialogo(pagina).actions])
         self.assertEqual(self.foto(), antes)
 
 

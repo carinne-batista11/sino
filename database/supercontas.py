@@ -187,11 +187,63 @@ class VencimentoForaDaCompetenciaError(SupercontaError):
 
 
 class ParcelaNaoExcluivelError(SupercontaError):
-    """F1-14: parcela não se exclui sozinha; a compra parcelada se cancela."""
+    """F1-14: parcela não se exclui sozinha. Desde a exclusão integral (10/12/2026), o caminho da tela é
+    excluir a compra parcelada inteira (`excluir_parcelada`)."""
 
     def __init__(self):
-        super().__init__("Uma parcela não pode ser excluída sozinha. Para parar as próximas parcelas, "
-                         "cancele a compra parcelada.")
+        super().__init__("Uma parcela não pode ser excluída sozinha. Para corrigir o lançamento, exclua a "
+                         "compra parcelada inteira.")
+
+
+class AjusteDaExclusaoError(SupercontaError):
+    """Exclusão integral da parcelada (10/12/2026): `ajuste` diferente de "descontar" e "manter"."""
+
+    def __init__(self):
+        super().__init__("Escolha “Descontar do total” ou “Manter o total”.")
+
+
+class TotalNegativoNaExclusaoError(SupercontaError):
+    """Exclusão integral da parcelada, "Descontar do total": o total informado de alguma fatura ficaria
+    negativo (só acontece com compras acima do total, D4). Nada é gravado; "Manter o total" continua
+    possível. `competencias`: as faturas que ficariam negativas."""
+
+    def __init__(self, competencias):
+        self.competencias = sorted(set(competencias))
+        plural = len(self.competencias) > 1
+        super().__init__(f"Descontar a compra deixaria {'as faturas' if plural else 'a fatura'} de "
+                         f"{_lista_de_meses(self.competencias)} com total negativo, porque "
+                         f"{'elas têm' if plural else 'ela tem'} compras acima do total informado. "
+                         "Use “Manter o total”.")
+
+
+class ParcelaComPagamentosError(SupercontaError):
+    """Conferência da exclusão integral: uma parcela de superconta nunca recebe pagamento (o pagamento é
+    da fatura). Se alguma tiver registro, nada é excluído -- excluí-la apagaria esse registro."""
+
+    def __init__(self):
+        super().__init__("Uma parcela desta compra tem pagamentos registrados nela mesma. Nada foi alterado.")
+
+
+class PrimeiraFaturaIgualError(SupercontaError):
+    """P02 (alteração da primeira fatura): a competência escolhida é a primeira fatura atual."""
+
+    def __init__(self):
+        super().__init__("Escolha uma fatura diferente da primeira fatura atual.")
+
+
+class FaturaSemEspacoError(SupercontaError):
+    """P02: uma fatura com total informado não tem compras não detalhadas suficientes para receber a
+    parcela (o total informado não muda). Nada é gravado. `faturas`: [{competencia, falta}] em reais."""
+
+    def __init__(self, faturas):
+        self.faturas = faturas
+        competencias = [f["competencia"] for f in faturas]
+        falta = sum(f["falta"] for f in faturas)
+        plural = len(faturas) > 1
+        super().__init__(f"{'As faturas' if plural else 'A fatura'} de {_lista_de_meses(competencias)} "
+                         f"{'não têm' if plural else 'não tem'} compras não detalhadas suficientes para receber "
+                         f"{'as parcelas' if plural else 'a parcela'} (faltam {_moeda(falta)}). O total informado "
+                         "não muda nesta alteração: revise-o em Editar superconta ou escolha outra fatura.")
 
 
 class CompraAcimaDoTotalError(SupercontaError):
@@ -243,8 +295,8 @@ class ExclusaoPendenteDeAutorizacaoError(SupercontaError):
     def __init__(self, motivo):
         self.motivo = motivo
         self.explicacao = (motivo[:1].upper() + motivo[1:].rstrip(".") + ", e uma parcela não pode ser excluída "
-                           "sozinha. Para cancelar as parcelas restantes, use a lixeira da compra parcelada em "
-                           "“Compras relacionadas” e escolha “Este mês em diante”.")
+                           "sozinha. Para corrigir um lançamento, use a lixeira da compra parcelada em "
+                           "“Compras relacionadas” e escolha “Excluir compra”.")
         super().__init__("Não é possível excluir somente este mês. " + self.explicacao + " Nada foi excluído.")
 
 
@@ -567,21 +619,29 @@ def _criar_fatura(cursor, superconta_id, competencia, total_informado=None):
     return conta_id
 
 
-def _atualizar_valor_da_fatura(cursor, conta_id, valor):
+def _atualizar_valor_da_fatura(cursor, conta_id, valor, permitir_abaixo_do_pago=False):
     """Total em vigor da fatura pelas regras oficiais dos pagamentos parciais:
-    nunca abaixo do já pago; status e data de quitação pelos pagamentos ativos."""
+    nunca abaixo do já pago; status e data de quitação pelos pagamentos ativos.
+
+    Exclusão integral da parcelada (10/12/2026): só ela passa `permitir_abaixo_do_pago`
+    -- o total pode ficar abaixo do pago ("valor pago excedente", calculado na leitura).
+    Nas demais operações, a recusa vale para uma REDUÇÃO abaixo do pago: sem valor pago
+    excedente é exatamente a regra anterior (o total atual já cobre o pago); com ele, o
+    total pode voltar a subir, mas nenhuma outra operação o reduz ainda mais."""
     atual = cursor.execute("SELECT valor FROM contas WHERE id = ?", (conta_id,)).fetchone()[0]
     if _centavos(atual) == _centavos(valor):
         return
-    db._exigir_valor_cobre_pagamentos(cursor, valor, "id = ?", (conta_id,))
+    if not permitir_abaixo_do_pago and _centavos(valor) < _centavos(atual):
+        db._exigir_valor_cobre_pagamentos(cursor, valor, "id = ?", (conta_id,))
     cursor.execute("UPDATE contas SET valor = ? WHERE id = ?", (valor, conta_id))
     db._sincronizar_quitacao(cursor, "id = ?", (conta_id,))
 
 
-def _sincronizar(cursor, superconta_id):
+def _sincronizar(cursor, superconta_id, permitir_abaixo_do_pago=False):
     """Cria a fatura (estimada) do mês que recebeu um lançamento, atualiza o
     total em vigor e o nome de todas, e remove só a estimativa que ficou vazia
-    (sem nenhuma compra) e sem nenhum registro de pagamento. Vencimentos já gravados não mudam."""
+    (sem nenhuma compra) e sem nenhum registro de pagamento. Vencimentos já gravados não mudam.
+    `permitir_abaixo_do_pago`: só a exclusão integral da parcelada (ver _atualizar_valor_da_fatura)."""
     _, nome, _ = _dados_superconta(cursor, superconta_id)
     avista = _modalidade(cursor, superconta_id) == "avista"
     lancamentos = _lancamentos_por_competencia(cursor, superconta_id)
@@ -607,7 +667,7 @@ def _sincronizar(cursor, superconta_id):
             continue
         cursor.execute("UPDATE contas SET nome = ? WHERE id = ?", (nome, conta_id))
         valor = informado if informado is not None else _reais(_centavos(total_lancamentos))
-        _atualizar_valor_da_fatura(cursor, conta_id, valor)
+        _atualizar_valor_da_fatura(cursor, conta_id, valor, permitir_abaixo_do_pago)
         if avista:
             # E4 (P09): a fatura à vista é paga pelas próprias compras -- status 'pago', data da compra mais
             # recente do mês, sem nenhum registro em pp_pagamentos (assim a D5 nunca a protege).
@@ -832,6 +892,8 @@ def obter_fatura(superconta_id, competencia):
         "compras_com_valor_pendente": compras_pendentes,
         # Pagamentos oficiais (só leitura aqui): total pago e saldo da fatura.
         "total_pago": _reais(pago), "saldo_devedor": _reais(max(0, total - pago)) if fatura is not None else _reais(total),
+        # Exclusão integral da parcelada (10/12/2026): pago acima do total, só calculado (nunca gravado).
+        "pago_acima_do_total": _reais(max(0, pago - total)) if fatura is not None else 0.0,
         "pago_parcialmente": em_aberto and pago > 0, "quitada": quitada,
         "categoria_id": categoria_id,
         # Parcelas de compras parceladas em faturas DEPOIS desta.
@@ -2186,6 +2248,310 @@ def consequencias_cancelamento(conta_id):
         return {"canceladas": [c for c, _ in linhas], "protegidas": sorted({c for c, _ in linhas if c in protegidas}),
                 "valor": _reais(sum(_centavos(v) for _, v in linhas))}
     return _ler(consulta)
+
+
+# ------------------------------------------------------------------
+#  Exclusão integral da compra parcelada (10/12/2026, superconta de crédito)
+#
+#  Corrige uma compra parcelada lançada por engano: TODAS as parcelas saem, numa transação,
+#  mesmo em faturas com registros de pagamento (exceção à D5, só nesta operação). A F1-14
+#  continua: nenhuma parcela sai sozinha. Os pagamentos são da FATURA, nunca da parcela, e
+#  nenhum registro (ativo ou estornado) é tocado. Tratamento financeiro escolhido pela usuária:
+#    * "descontar": o total informado de cada fatura alcançada cai pelo valor das parcelas dela
+#      (o inverso de "Adicionar compra"); sem limite pelo valor pago -- o pago pode passar do
+#      total ("valor pago excedente", só calculado na leitura, nunca gravado nem compensado);
+#    * "manter": o total informado fica, e o valor passa a compras não detalhadas (o inverso de
+#      "Detalhar compra"). Uma fatura ESTIMADA com pagamento ativo passa a ter total informado
+#      igual ao total que tinha (decisão da autora, 10/12/2026), para o total realmente não mudar.
+#  Estimadas sem pagamento ativo seguem o cálculo automático (caem nas duas opções); as que ficam
+#  vazias e sem registros de pagamento saem (`_sincronizar`). Um total informado nunca fica
+#  negativo (TotalNegativoNaExclusaoError) e, se chegar a zero, a fatura volta a ser estimativa
+#  (o Sino não tem total informado de R$ 0,00): sem compras nem registros, sai como as demais.
+#  Se a fatura da competência inicial sair, a inicial avança para a primeira que restar.
+# ------------------------------------------------------------------
+AJUSTES_EXCLUSAO = ("descontar", "manter")
+
+
+def _parcelas_da_compra(cursor, serie_id):
+    """[(conta_id, posição, valor, competência)] das parcelas que existem, em ordem."""
+    return cursor.execute("SELECT id, posicao, valor, substr(data_vencimento, 1, 7) FROM contas "
+                          "WHERE serie_id = ? ORDER BY posicao", (serie_id,)).fetchall()
+
+
+def _avancar_competencia_inicial(cursor, superconta_id, inicial_antes, tinha_fatura_na_inicial):
+    """Se a operação removeu a fatura da competência inicial, a inicial passa à primeira competência
+    que ainda tem fatura ou compra (a regra da migração v13: a primeira competência conhecida). Sem
+    nenhum registro restante, ou se a inicial já não tinha fatura (um mês excluído por "Somente este
+    mês" continua no período, D01), nada muda."""
+    if not tinha_fatura_na_inicial or _fatura(cursor, superconta_id, inicial_antes) is not None:
+        return
+    conhecidas = {c for (c,) in cursor.execute("SELECT competencia FROM f1_faturas WHERE superconta_id = ?",
+                                               (superconta_id,)).fetchall()}
+    conhecidas |= set(_lancamentos_por_competencia(cursor, superconta_id))
+    if conhecidas and min(conhecidas) > inicial_antes:
+        cursor.execute("UPDATE f1_supercontas SET competencia_inicial = ? WHERE id = ?",
+                       (min(conhecidas), superconta_id))
+
+
+def excluir_parcelada(conta_id, ajuste):
+    """
+    Exclusão integral da compra parcelada da parcela `conta_id` (qualquer uma), com `ajuste`
+    "descontar" ou "manter" (ver o bloco acima). Uma transação: as parcelas, a série, o
+    parcelamento e os vínculos saem; os totais, a situação das faturas e a competência inicial
+    mudam juntos -- ou nada muda. Recusas (nada gravado): AjusteDaExclusaoError,
+    TotalNegativoNaExclusaoError (só "descontar") e ParcelaComPagamentosError. Devolve [].
+    """
+    if ajuste not in AJUSTES_EXCLUSAO:
+        raise AjusteDaExclusaoError()
+    lancamento = obter_lancamento(conta_id)
+    if lancamento["tipo"] != "parcelada":
+        raise ValorInvalidoError("Só compras parceladas são excluídas por inteiro.")
+    superconta_id = lancamento["superconta_id"]
+
+    def operacao(cursor):
+        _exigir_credito(cursor, superconta_id)
+        parcelas = _parcelas_da_compra(cursor, lancamento["serie_id"])
+        ids = [p[0] for p in parcelas]
+        if db._contas_com_pagamentos(cursor, f"id IN ({','.join('?' * len(ids))})", ids):
+            raise ParcelaComPagamentosError()
+        por_competencia = {}
+        for _, _, valor, competencia in parcelas:
+            por_competencia[competencia] = por_competencia.get(competencia, 0) + _centavos(valor)
+        inicial_antes = _periodo(cursor, superconta_id)[0]
+        tinha_fatura_na_inicial = _fatura(cursor, superconta_id, inicial_antes) is not None
+        novos_totais, negativas = {}, []
+        for competencia, valor in sorted(por_competencia.items()):
+            fatura = _fatura(cursor, superconta_id, competencia)
+            if fatura is None:
+                continue
+            conta_da_fatura_, informado, _ = fatura
+            if informado is not None:
+                if ajuste == "descontar":
+                    novo = _centavos(informado) - valor
+                    if novo < 0:
+                        negativas.append(competencia)
+                    else:
+                        novos_totais[conta_da_fatura_] = novo
+            elif ajuste == "manter" and _pago_centavos(cursor, conta_da_fatura_) > 0:
+                atual = cursor.execute("SELECT valor FROM contas WHERE id = ?", (conta_da_fatura_,)).fetchone()[0]
+                novos_totais[conta_da_fatura_] = _centavos(atual)
+        if negativas:
+            raise TotalNegativoNaExclusaoError(negativas)
+        _excluir_contas_no_cursor(cursor, ids)
+        for conta_da_fatura_, total in novos_totais.items():
+            cursor.execute("UPDATE f1_faturas SET total_informado = ? WHERE conta_id = ?",
+                           (_reais(total) if total > 0 else None, conta_da_fatura_))
+        _sincronizar(cursor, superconta_id, permitir_abaixo_do_pago=True)
+        _avancar_competencia_inicial(cursor, superconta_id, inicial_antes, tinha_fatura_na_inicial)
+        return []
+
+    return _executar(operacao)
+
+
+def _estado_financeiro(cursor, superconta_id, competencia):
+    """Situação de uma fatura para a prévia (centavos), ou None sem fatura."""
+    fatura = _fatura(cursor, superconta_id, competencia)
+    if fatura is None:
+        return None
+    conta_id, informado, status = fatura
+    valor, vencimento = cursor.execute("SELECT valor, data_vencimento FROM contas WHERE id = ?",
+                                       (conta_id,)).fetchone()
+    total, pago = _centavos(valor), _pago_centavos(cursor, conta_id)
+    if status == "pendente" and vencimento < db.date.today().isoformat():
+        status = "atrasado"
+    compras = _centavos(_total_de_lancamentos(cursor, superconta_id, competencia))
+    return {"estimativa": informado is None, "total": total, "pago": pago, "saldo": max(0, total - pago),
+            "pago_acima_do_total": max(0, pago - total), "status": status,
+            "registros": _tem_registros_de_pagamento(cursor, conta_id), "compras": compras,
+            "nao_detalhado": None if informado is None else max(0, total - compras)}
+
+
+def _em_reais(estado):
+    if estado is None:
+        return None
+    return {chave: (_reais(valor) if chave in ("total", "pago", "saldo", "pago_acima_do_total", "compras",
+                                                "nao_detalhado") and valor is not None else valor)
+            for chave, valor in estado.items()}
+
+
+def previa_exclusao_parcelada(conta_id):
+    """
+    Só leitura: o que a exclusão integral faria, nas DUAS opções, calculado ao abrir o diálogo
+    (a escolha só troca a lista exibida). Cada opção roda `excluir_parcelada` numa simulação
+    desfeita no fim (o mesmo código da gravação: a prévia é o resultado). Devolve:
+      {"nome", "quantidade" (do parcelamento original), "parcelas": [{posicao, competencia, valor}],
+       "valor_total", "competencia_inicial",
+       "opcoes": {"descontar"|"manter": {"recusa": texto} ou
+                  {"faturas": [{competencia, parcelas: [(posição, valor)], valor, antes, depois,
+                                removida, fixada, voltou_a_estimativa}],
+                   "competencia_inicial"}}}
+    `antes`/`depois`: estimativa, total, pago, saldo, pago_acima_do_total, status ("pago",
+    "pendente", "atrasado"), registros (de pagamento, inclusive estornados), compras,
+    nao_detalhado (None numa estimativa); `depois` None = a fatura sai. Valores em reais.
+    """
+    lancamento = obter_lancamento(conta_id)
+    if lancamento["tipo"] != "parcelada":
+        raise ValorInvalidoError("Só compras parceladas são excluídas por inteiro.")
+    superconta_id = lancamento["superconta_id"]
+    parcelas = _ler(lambda cursor: _parcelas_da_compra(cursor, lancamento["serie_id"]))
+    competencias = sorted({p[3] for p in parcelas})
+    opcoes = {}
+    for ajuste in AJUSTES_EXCLUSAO:
+        with _simulacao() as cursor:
+            antes = {c: _estado_financeiro(cursor, superconta_id, c) for c in competencias}
+            inicial = _periodo(cursor, superconta_id)[0]
+            try:
+                excluir_parcelada(conta_id, ajuste)
+            except SupercontaError as recusa:
+                opcoes[ajuste] = {"recusa": str(recusa)}
+                continue
+            depois = {c: _estado_financeiro(cursor, superconta_id, c) for c in competencias}
+            inicial_depois = _periodo(cursor, superconta_id)[0]
+        faturas = []
+        for competencia in competencias:
+            a, d = antes[competencia], depois[competencia]
+            faturas.append({
+                "competencia": competencia,
+                "parcelas": [(p[1], p[2]) for p in parcelas if p[3] == competencia],
+                "valor": _reais(sum(_centavos(p[2]) for p in parcelas if p[3] == competencia)),
+                "antes": _em_reais(a), "depois": _em_reais(d), "removida": a is not None and d is None,
+                "fixada": a is not None and d is not None and a["estimativa"] and not d["estimativa"],
+                "voltou_a_estimativa": a is not None and d is not None and not a["estimativa"] and d["estimativa"],
+            })
+        opcoes[ajuste] = {"faturas": faturas, "competencia_inicial": (inicial, inicial_depois)}
+    return {"nome": lancamento["nome"], "quantidade": lancamento["parcela"][1],
+            "parcelas": [{"posicao": p[1], "competencia": p[3], "valor": p[2]} for p in parcelas],
+            "valor_total": lancamento["valor_total"], "opcoes": opcoes}
+
+
+# ------------------------------------------------------------------
+#  P02: alteração da primeira fatura do parcelamento (superconta de crédito)
+#
+#  Todas as parcelas da compra mudam de competência juntas, numa transação, pela redistribuição dos
+#  parcelamentos comuns (db._editar_parcelada_em_diante_no_cursor a partir da primeira parcela): a
+#  compra, a série, o parcelamento e as parcelas continuam os mesmos (ids, posição, valores,
+#  numeração, nome, categoria, descrição, data da compra e edições individuais). Regra única
+#  aprovada (versão simplificada): os TOTAIS INFORMADOS NÃO MUDAM -- na origem, a parcela que sai
+#  passa a compras não detalhadas; no destino, a que entra consome as compras não detalhadas e, sem
+#  espaço, nada é gravado (FaturaSemEspacoError). Estimadas seguem o cálculo automático: são criadas
+#  quando recebem parcela e saem quando ficam vazias e sem registros de pagamento. Uma estimada com
+#  pagamento ativo que perde valor passa a ter total informado igual ao que tinha (o tratamento de
+#  "Manter o total" da P01). Nenhum pagamento muda de fatura. A competência inicial recua (E3) ou
+#  avança (P01); o encerramento da superconta é respeitado (ForaDoPeriodoError).
+# ------------------------------------------------------------------
+def _meses_entre(de, ate):
+    """Quantos meses de `de` até `ate` ("AAAA-MM"; negativo para trás)."""
+    (a1, m1), (a2, m2) = (map(int, de.split("-")), map(int, ate.split("-")))
+    return (a2 * 12 + m2) - (a1 * 12 + m1)
+
+
+def _exigir_parcelada(lancamento):
+    if lancamento["tipo"] != "parcelada":
+        raise ValorInvalidoError("Só compras parceladas têm primeira fatura do parcelamento.")
+
+
+def alterar_primeira_fatura(conta_id, nova_competencia):
+    """P02: a compra parcelada da parcela `conta_id` (qualquer uma) passa a começar na fatura de
+    `nova_competencia` ("AAAA-MM"), anterior ou posterior. Uma transação; recusas sem gravar nada:
+    PrimeiraFaturaIgualError, ForaDoPeriodoError, FaturaSemEspacoError, ParcelaComPagamentosError."""
+    _validar_competencia(nova_competencia)
+    lancamento = obter_lancamento(conta_id)
+    _exigir_parcelada(lancamento)
+    superconta_id, serie_id = lancamento["superconta_id"], lancamento["serie_id"]
+
+    def operacao(cursor):
+        _exigir_credito(cursor, superconta_id)
+        parcelas = _parcelas_da_compra(cursor, serie_id)
+        atual = parcelas[0][3]
+        if nova_competencia == atual:
+            raise PrimeiraFaturaIgualError()
+        ids = [p[0] for p in parcelas]
+        if db._contas_com_pagamentos(cursor, f"id IN ({','.join('?' * len(ids))})", ids):
+            raise ParcelaComPagamentosError()
+        deslocamento = _meses_entre(atual, nova_competencia)
+        _exigir_no_periodo(cursor, superconta_id, [somar_meses(p[3], deslocamento) for p in parcelas])
+        variacao = {}
+        for _, _, valor, competencia in parcelas:
+            variacao[competencia] = variacao.get(competencia, 0) - _centavos(valor)
+            destino = somar_meses(competencia, deslocamento)
+            variacao[destino] = variacao.get(destino, 0) + _centavos(valor)
+        # P01 ("Manter o total"): estimada com pagamento ativo que perde valor fica com o total que tinha.
+        fixar = {}
+        for competencia, delta in variacao.items():
+            fatura = _fatura(cursor, superconta_id, competencia)
+            if delta < 0 and fatura is not None and fatura[1] is None and _pago_centavos(cursor, fatura[0]) > 0:
+                fixar[fatura[0]] = _centavos(cursor.execute("SELECT valor FROM contas WHERE id = ?",
+                                                            (fatura[0],)).fetchone()[0])
+        inicial_antes = _periodo(cursor, superconta_id)[0]
+        tinha_fatura_na_inicial = _fatura(cursor, superconta_id, inicial_antes) is not None
+        antes = _lancamentos_por_competencia(cursor, superconta_id)
+        _, _, dia = _dados_superconta(cursor, superconta_id)
+        db._editar_parcelada_em_diante_no_cursor(cursor, parcelas[0][0], serie_id, parcelas[0][1],
+                                                 data_vencimento=data_da_fatura(dia, nova_competencia))
+        for conta_da_fatura_, total in fixar.items():
+            cursor.execute("UPDATE f1_faturas SET total_informado = ? WHERE conta_id = ?",
+                           (_reais(total) if total > 0 else None, conta_da_fatura_))
+        try:
+            _exigir_dentro_do_total(cursor, superconta_id, antes)  # D4: o total informado nunca sobe
+        except CompraAcimaDoTotalError as recusa:
+            raise FaturaSemEspacoError([{"competencia": f["competencia"], "falta": f["excedente"]}
+                                        for f in recusa.faturas]) from None
+        _sincronizar(cursor, superconta_id)
+        _avancar_competencia_inicial(cursor, superconta_id, inicial_antes, tinha_fatura_na_inicial)
+        return []
+
+    return _executar(operacao)
+
+
+def previa_alteracao_primeira_fatura(conta_id, nova_competencia):
+    """
+    Só leitura (P02): o que `alterar_primeira_fatura` faria, simulado e desfeito (a prévia é o
+    resultado). Devolve {"nome", "quantidade", "parcelas", "valor_total", "primeira_atual", "nova",
+    e "recusa" (texto) ou "faturas" + "competencia_inicial" (antes, depois)}. Cada fatura, em ordem:
+    {competencia, grupo ("deixa", "continua" ou "recebe"), antes_parcelas / depois_parcelas
+    [(posição, valor)], antes, depois (os estados de _estado_financeiro em reais; None = sem fatura),
+    criada, removida, fixada, sem_alteracao_financeira}.
+    """
+    lancamento = obter_lancamento(conta_id)
+    _exigir_parcelada(lancamento)
+    superconta_id, serie_id = lancamento["superconta_id"], lancamento["serie_id"]
+    parcelas = _ler(lambda cursor: _parcelas_da_compra(cursor, serie_id))
+    base = {"nome": lancamento["nome"], "quantidade": lancamento["parcela"][1],
+            "parcelas": [{"posicao": p[1], "competencia": p[3], "valor": p[2]} for p in parcelas],
+            "valor_total": lancamento["valor_total"], "primeira_atual": parcelas[0][3], "nova": nova_competencia}
+    try:
+        _validar_competencia(nova_competencia)
+        deslocamento = _meses_entre(parcelas[0][3], nova_competencia)
+    except SupercontaError as recusa:
+        return {**base, "recusa": str(recusa)}
+    competencias = sorted({p[3] for p in parcelas} | {somar_meses(p[3], deslocamento) for p in parcelas})
+    with _simulacao() as cursor:
+        antes = {c: _estado_financeiro(cursor, superconta_id, c) for c in competencias}
+        inicial = _periodo(cursor, superconta_id)[0]
+        try:
+            alterar_primeira_fatura(conta_id, nova_competencia)
+        except SupercontaError as recusa:
+            return {**base, "recusa": str(recusa)}
+        depois = {c: _estado_financeiro(cursor, superconta_id, c) for c in competencias}
+        inicial_depois = _periodo(cursor, superconta_id)[0]
+        novas = _parcelas_da_compra(cursor, serie_id)
+    financeiro = ("estimativa", "total", "pago", "saldo", "pago_acima_do_total", "status", "compras",
+                  "nao_detalhado")
+    faturas = []
+    for competencia in competencias:
+        a, d = antes[competencia], depois[competencia]
+        antes_parcelas = [(p[1], p[2]) for p in parcelas if p[3] == competencia]
+        depois_parcelas = [(p[1], p[2]) for p in novas if p[3] == competencia]
+        faturas.append({
+            "competencia": competencia,
+            "grupo": "continua" if antes_parcelas and depois_parcelas else ("deixa" if antes_parcelas else "recebe"),
+            "antes_parcelas": antes_parcelas, "depois_parcelas": depois_parcelas,
+            "antes": _em_reais(a), "depois": _em_reais(d),
+            "criada": a is None and d is not None, "removida": a is not None and d is None,
+            "fixada": a is not None and d is not None and a["estimativa"] and not d["estimativa"],
+            "sem_alteracao_financeira": a is not None and d is not None and all(a[k] == d[k] for k in financeiro),
+        })
+    return {**base, "faturas": faturas, "competencia_inicial": (inicial, inicial_depois)}
 
 def encerrar_lancamento(conta_id):
     """Encerra uma recorrência (regra oficial 5.8, numa transação com a sincronização):
