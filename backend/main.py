@@ -12003,6 +12003,22 @@ def main(page: ft.Page):
                 frases.append("Nome e descrição valem para todas as faturas.")
             f1_dialogo_alteracao_salva([frase for frase in frases if frase], detalhes)
 
+        def f1_bloco_de_ajustes_removidos(ajustes):
+            """AV06 (25/12/2026): "Ajustes individuais que serão removidos:", um por linha ("Fevereiro de 2027 —
+            02/02/2027"), com rolagem interna (barra visível) a partir de 6."""
+            linhas = [ft.Text(f"• {f1_nome_competencia(a['competencia'])} — "
+                              f"{f1_data_br(a['data']) if a['data'] else 'removido só nessa fatura'}",
+                              size=13, color=cores.aviso_texto, data="f1_escopo_ajuste_removido") for a in ajustes]
+            rolagem = len(linhas) > 5
+            return ft.Container(
+                data="f1_escopo_ajustes_removidos", bgcolor=cores.aviso_fundo, border_radius=10, padding=12,
+                width=460,  # a largura do conteúdo do diálogo (limitada por ela em janela estreita)
+                content=ft.Column(spacing=6, tight=True, controls=[
+                    ft.Text("Ajustes individuais que serão removidos:", size=13, weight=ft.FontWeight.BOLD,
+                            color=cores.aviso_texto),
+                    ft.Column(spacing=4, tight=True, controls=linhas, data="f1_escopo_lista_ajustes",
+                              scroll=ft.ScrollMode.ALWAYS if rolagem else None, height=5 * 22 if rolagem else None)]))
+
         def perguntar_escopo_do_fechamento():
             """Sino 6.16 (AC01/AC05.1): alteração ou remoção, só nesta fatura ou desta em diante. Antes de
             confirmar, a pessoa vê o que cada opção faz -- inclusive os ajustes individuais seguintes que a
@@ -12015,14 +12031,19 @@ def main(page: ft.Page):
             remocao = fechamento_escolhido["valor"] is None
             seguintes = supercontas.ajustes_depois_de(superconta_id, competencia)
             futuros = [p for p in sc["fechamento_padroes"] if p["desde"] > competencia]
+            removidos = []  # AV06: só na remoção abrangente
             if remocao:
                 titulo = "Como deseja remover o fechamento?"
                 somente = (f"Somente esta fatura: a fatura de {mes} fica sem fechamento. As outras faturas não "
                            "mudam.")
                 em_diante = (f"Esta fatura e as seguintes: nenhuma fatura terá fechamento a partir de {mes}. As "
                              "faturas anteriores não mudam.")
-                consequencias = ([f"Também serão removidos os fechamentos individuais de: "
-                                  f"{f1_lista_de_ajustes(seguintes)}."] if seguintes else [])
+                consequencias = []
+                # AV06 (25/12/2026): a remoção abrangente desfaz as exceções DESTA competência em diante
+                # (supercontas._aplicar_fechamento); o ajuste com data da própria competência também entra na lista.
+                atual = supercontas.fechamento_da_competencia(superconta_id, competencia)
+                removidos = ([{"competencia": competencia, "data": atual["data"]}]
+                             if atual["origem"] == "ajuste" else []) + seguintes
             else:
                 nova = fechamento_escolhido["valor"].strftime("%d/%m/%Y")
                 titulo = "Como deseja aplicar o novo fechamento?"
@@ -12046,7 +12067,8 @@ def main(page: ft.Page):
                     ft.Text(somente, size=13, color=cores.texto_secundario, data="f1_escopo_texto_somente"),
                     ft.Text(em_diante, size=13, color=cores.texto_secundario, data="f1_escopo_texto_em_diante"),
                     *[ft.Text(texto, size=13, color=cores.aviso_texto, data="f1_escopo_consequencia")
-                      for texto in consequencias]]),
+                      for texto in consequencias],
+                    *([f1_bloco_de_ajustes_removidos(removidos)] if removidos else [])]),
                 actions=[ft.TextButton(content="Cancelar", on_click=lambda e: page.pop_dialog(),
                                        style=ft.ButtonStyle(color=cores.acao_primaria)),
                          ft.TextButton(content="Somente esta fatura", data="f1_fechamento_somente",
@@ -12479,19 +12501,80 @@ def main(page: ft.Page):
                 f1_texto_heranca_categoria(sc), "Sobre a categoria da compra", "f1_info_categoria",
                 "f1_informacao_compra"))])
 
-    def f1_faixa_da_compra(sc, f, competencia, modo="adicionar"):
-        """AC06 (RV02, 11/12/2026): painel da fatura selecionada no cadastro -- título com o nome da superconta
-        (e o mês), Fechamento | Vencimento e Valor total | Valor detalhado, pela regra única da competência
-        (também para mês ainda sem fatura: datas previstas, nada é criado). Sem fechamento: "Não informado"."""
+    def f1_colunas_do_painel(largura):
+        """AV01.1 (25/12/2026): colunas das informações do painel do cadastro de compra pela largura da janela
+        -- 4 lado a lado (a partir de 900 px), 2 × 2 (de 560 px) ou uma por linha (abaixo). Limites com folga
+        para datas e valores de até R$ 100.000,00 em negrito: nada é partido nem cortado (em 420 px, duas
+        colunas partiam "10/12/2026")."""
+        largura = largura or 1000
+        return 4 if largura >= 900 else 2 if largura >= 560 else 1
+
+    def f1_faixa_da_compra(sc, f, competencia, modo="adicionar", disponivel=None, colunas=4):
+        """AC06 (RV02, 11/12/2026) e AV01.1/AV02.1 (25/12/2026): painel da fatura selecionada no cadastro.
+        Cabeçalho: ícone da superconta de crédito, nome e a competência em destaque verde. Informações pela
+        regra única da competência (também para mês ainda sem fatura: datas previstas, nada é criado):
+        Fechamento ("Não informado" sem fechamento), Vencimento, Valor total e -- em Adicionar -- Valor
+        detalhado ou -- em Detalhar -- Disponível para detalhar (`disponivel`, de
+        supercontas.disponivel_para_detalhar; None = fatura sem total informado: "Não se aplica"). `colunas`
+        (f1_colunas_do_painel): 4 com divisórias verticais, 2 × 2, ou 1 (uma informação por linha)."""
         fechamento = f["fechamento"]["data"]
-        return f1_faixa_de_valores([
+        if modo == "detalhar":
+            quarto = (ft.Icons.LAYERS_OUTLINED, "Disponível para detalhar",
+                      "Não se aplica" if disponivel is None else formatar_moeda(disponivel), "f1_painel_disponivel")
+        else:
+            quarto = (ft.Icons.DESCRIPTION_OUTLINED, "Valor detalhado", formatar_moeda(f["detalhado"]),
+                      "f1_painel_detalhado")
+        itens = [
             (ft.Icons.EVENT_AVAILABLE_OUTLINED, "Fechamento",
-             f1_data_br(fechamento) if fechamento else "Não informado"),
-            (ft.Icons.CALENDAR_MONTH, "Vencimento", f1_data_br(f["data_vencimento"])),
-            (ft.Icons.PAYMENTS_OUTLINED, "Valor total", formatar_moeda(f["total"])),
-            (ft.Icons.LAYERS_OUTLINED, "Valor detalhado", formatar_moeda(f["detalhado"])),
-        ], data="f1_contexto_compra", colunas_md=6,
-            titulo=f1_titulo_com_mes(sc["nome"], competencia, "f1_titulo_contexto_compra"))
+             f1_data_br(fechamento) if fechamento else "Não informado", "f1_painel_fechamento"),
+            (ft.Icons.CALENDAR_MONTH, "Vencimento", f1_data_br(f["data_vencimento"]), "f1_painel_vencimento"),
+            (ft.Icons.PAYMENTS_OUTLINED, "Valor total", formatar_moeda(f["total"]), "f1_painel_total"),
+            quarto,
+        ]
+        mes = f1_nome_competencia(competencia)
+        cabecalho = ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+            f1_circulo(ft.Icons.CREDIT_CARD, 36),
+            ft.Row(expand=True, wrap=True, spacing=10, run_spacing=4,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                       ft.Text(sc["nome"], size=15, weight=ft.FontWeight.BOLD, color=cores.texto_principal,
+                               data="f1_titulo_contexto_compra", semantics_label=f"{sc['nome']} — {mes}"),
+                       # Selo da competência: fundo do cartão e contorno verde discreto (o verde translúcido
+                       # sobre a faixa ficava abaixo de 4,5:1 no tema claro).
+                       ft.Container(data="f1_competencia_contexto_compra", border_radius=999,
+                                    bgcolor=cores.fundo_card,
+                                    border=ft.Border.all(1, ft.Colors.with_opacity(0.45, cores.detalhes_icone)),
+                                    padding=ft.Padding(10, 3, 10, 3),
+                                    content=ft.Text(mes, size=13, weight=ft.FontWeight.BOLD,
+                                                    color=cores.detalhes_icone))])])
+
+        def celula(icone, rotulo, valor, data):
+            texto_valor = ft.Text(valor, size=16, weight=ft.FontWeight.BOLD, color=cores.texto_principal, data=data)
+            texto_rotulo = ft.Text(rotulo, size=13, color=cores.texto_secundario)
+            # Em uma coluna (janela estreita), ícone menor; o rótulo fica sempre acima do valor -- lado a lado,
+            # "Disponível para detalhar" e o valor não cabem em 320 px sem partir palavras.
+            return ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                f1_circulo(icone, 32 if colunas == 1 else 36),
+                ft.Column(expand=True, spacing=0, controls=[texto_rotulo, texto_valor])])
+
+        celulas = [celula(*item) for item in itens]
+
+        def linha(grupo):
+            """Células lado a lado; divisória vertical discreta à esquerda de cada uma, menos a primeira."""
+            return ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
+                ft.Container(expand=True, content=c, padding=ft.Padding(14 if i else 0, 0, 0, 0),
+                             border=ft.Border(left=ft.BorderSide(1, cores.grafico_total_borda)) if i else None)
+                for i, c in enumerate(grupo)])
+
+        if colunas == 4:
+            informacoes = [linha(celulas)]
+        elif colunas == 2:
+            informacoes = [linha(celulas[:2]), linha(celulas[2:])]
+        else:
+            informacoes = celulas
+        return ft.Container(data="f1_contexto_compra", bgcolor=cores.grafico_total_fundo,
+                            border=ft.Border.all(1, cores.grafico_total_borda), border_radius=RAIO_EDICAO,
+                            padding=ft.Padding(16, 12, 16, 12),
+                            content=ft.Column(spacing=10 if colunas > 1 else 8, controls=[cabecalho, *informacoes]))
 
     F1_TIPOS_COMPRA = (("unica", "Única", ft.Icons.EVENT_OUTLINED), ("parcelada", "Parcelada", ft.Icons.LAYERS_OUTLINED),
                        ("mensal", "Recorrente mensal", ft.Icons.AUTORENEW),
@@ -12784,7 +12867,9 @@ def main(page: ft.Page):
                 campo_valor_parcela.value = valor_do_campo_estimado(resumo)
                 frase_parcelas["valor"] = resumo["frase"]
             f = supercontas.obter_fatura(superconta_id, primeira["valor"])
-            painel = [f1_faixa_da_compra(sc, f, primeira["valor"], modo)]
+            disponivel = (supercontas.disponivel_para_detalhar(superconta_id, primeira["valor"])
+                          if modo == "detalhar" else None)  # AV02.1: a regra do próprio Detalhar
+            painel = [f1_faixa_da_compra(sc, f, primeira["valor"], modo, disponivel, f1_colunas_do_painel(page.width))]
             if modo == "detalhar" and f["estimativa"]:  # AC04: estimada não tem compras não detalhadas a usar
                 painel.append(ft.Text(
                     f"A fatura de {f1_nome_competencia(primeira['valor']).lower()} ainda não tem total informado: a "
@@ -12930,18 +13015,24 @@ def main(page: ft.Page):
         ])
 
         def forma_da_tela():
-            return tipos_da_conta_empilhados(page.width), disposicao_tipo_de_valor(page.width)
+            return (tipos_da_conta_empilhados(page.width), disposicao_tipo_de_valor(page.width),
+                    f1_colunas_do_painel(page.width))
 
         forma = {"valor": forma_da_tela()}
 
         def ao_redimensionar(e):
-            # Como na Nova conta: só remonta se os cartões ou o Tipo de valor mudarem de forma.
+            # Como na Nova conta: só remonta se os cartões ou o Tipo de valor mudarem de forma. AV01.1: se só o
+            # painel mudar de colunas, só ele é refeito (a grade e o campo em edição continuam os mesmos).
             if not tela_aberta():
                 return
             nova = forma_da_tela()
             if nova != forma["valor"]:
+                so_o_painel = nova[:2] == forma["valor"][:2]
                 forma["valor"] = nova
-                montar()
+                if so_o_painel:
+                    recalcular()
+                else:
+                    montar()
                 page.update()
 
         page.on_resize = ao_redimensionar
@@ -13328,7 +13419,7 @@ def main(page: ft.Page):
         rodape = f1_rodape(erro, [f1_botao_cancelar(voltar, {"xs": 4, "sm": 3, "md": 2}), botao_salvar],
                            "f1_rodape_editar_compra")
         f1_mostrar_formulario(f1_cabecalho("Editar compra", voltar), [
-            f1_faixa_da_compra(sc, f, competencia),
+            f1_faixa_da_compra(sc, f, competencia, colunas=f1_colunas_do_painel(page.width)),
             # Etapa 1B (Observação 11): Nome | Categoria, Valor | Tipo, Data | Fatura e Descrição na linha
             # toda; em janela estreita (abaixo de 576 px), um campo por linha, na mesma ordem.
             ft.ResponsiveRow(data="f1_grade_editar_compra", spacing=12, run_spacing=12,

@@ -2100,6 +2100,16 @@ def planejar_compra(superconta_id, valor, tipo, primeira_competencia, parcelas=N
     return {"modo": modo, "faturas": faturas, "diferenca": _reais(diferenca), "acrescimo": _reais(acrescimo)}
 
 
+def disponivel_para_detalhar(superconta_id, competencia):
+    """Só leitura (Sino 6.16, AV02.1): quanto Detalhar compra pode usar na fatura de `competencia`, em reais,
+    pela MESMA regra da prévia e da recusa de Detalhar (`livre` de _plano: total informado menos os
+    lançamentos da fatura, nunca negativo). None quando a fatura não tem total informado (estimada ou ainda
+    sem fatura): nada é "disponível"; a compra entra na previsão. Nada é gravado."""
+    _validar_competencia(competencia)
+    fatura = _ler(lambda cursor: _plano(cursor, superconta_id, [(competencia, 0)], "detalhar"))[0]
+    return None if fatura["estimativa"] else _reais(fatura["livre"])
+
+
 def _faturas_sem_espaco(plano):
     """Faturas do plano (centavos) em que a compra não cabe nas compras não detalhadas, em reais."""
     return [{"competencia": f["competencia"], "valor": _reais(f["valor"]), "livre": _reais(f["livre"])}

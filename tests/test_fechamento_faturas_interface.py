@@ -199,7 +199,8 @@ class TestEditarSuperconta(Base):
         self.configurar_fechamento()
         supercontas.alterar_fechamento(self.sc, "2026-10", "2026-10-12", "somente")
         antes, depois = self.remover(pagina, "f1_fechamento_em_diante")
-        self.assertIn("Também serão removidos os fechamentos individuais de: outubro de 2026 (12/10/2026).", antes)
+        # AV06 (25/12/2026): a lista organizada substitui a frase única.
+        self.assertIn("Ajustes individuais que serão removidos: • Outubro de 2026 — 12/10/2026", antes)
         self.assertIn("O fechamento foi removido a partir da fatura de setembro de 2026", depois)
         self.assertIn("Também foram removidos os fechamentos individuais de: outubro de 2026 (12/10/2026).", depois)
         self.assertNotIn("novo padrão", depois)
