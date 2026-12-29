@@ -387,14 +387,14 @@ referência desta seção, que não o repete.
 * **Fora do escopo:** edição do valor total e da quantidade de parcelas, cancelamento parcial pela tela, únicas e
   recorrentes, parcelamentos comuns, fechamento das faturas, reorganização dos tipos de contas, retirada do parcelamento
   das contas comuns e recorrência semanal (propostas futuras). *Atualização (29/12/2026):* o fechamento das faturas está
-  na Sino 6.16, versão candidata (5.59).
+  na Sino 6.16 (5.59).
 
-## 5.59 Fechamento das faturas da Superconta Em crédito [v7 novo, Sino 6.16, versão candidata; completa 5.57 e 5.58]
+## 5.59 Fechamento das faturas da Superconta Em crédito [v7 novo, Sino 6.16; completa 5.57 e 5.58]
 
 Fora das entregas E1–E18, como as 6.10 a 6.15. O detalhamento está no anexo versionado [sino-6.16.md](sino-6.16.md),
 referência desta seção, que não o repete.
 
-**Situação:** validada, integrada na `main` local, com o banco pessoal migrado e aprovada pela autora com os seus dados em 29/12/2026. **Não publicada.** Migração **v14** (9.5).
+**Situação:** publicada no GitHub em 29/12/2026 (etiqueta `sino-6.16`), com o banco pessoal migrado e aprovada pela autora com os seus dados. Migração **v14** (9.5).
 
 * **Fechamento opcional**, por data completa, depois do vencimento anterior e antes do vencimento da fatura.
 * **Padrão com histórico:** vale a partir de uma competência; as anteriores não mudam. Uma fatura pode ter ajuste
@@ -479,8 +479,8 @@ referência desta seção, que não o repete.
   Detalhes no anexo [sino-6.14.md](sino-6.14.md).
 * **Sino 6.15 (5.58, publicada em 10/12/2026):** diálogos "Excluir compra parcelada?" e "Alterar primeira fatura" (lápis na
   primeira fatura de Editar compra); "Valor pago excedente" nos Detalhes da fatura. Detalhes no anexo [sino-6.15.md](sino-6.15.md).
-* **Sino 6.16 (5.59, versão candidata, não publicada):** campo de fechamento na Nova superconta e em Editar superconta, com
-  a escolha do alcance; cartão "Fechamento" nos Detalhes; sugestão da fatura e novo painel no cadastro da compra. Detalhes
+* **Sino 6.16 (5.59, publicada em 29/12/2026):** campo de fechamento na Nova superconta e em Editar superconta, com
+  a escolha do alcance; cartão "Fechamento" nos Detalhes; sugestão da fatura e novo painel no cadastro da compra; foco no valor em "Informar valor" (UX01). Detalhes
   no anexo [sino-6.16.md](sino-6.16.md).
 
 ---
@@ -498,7 +498,7 @@ As estruturas novas entram em **migrações separadas**, uma por entrega, para p
 | **v11** | Parcelamentos e valores variáveis | *Atualização (08/11/2026), implementada na Sino 6.12:* tabelas `parcelamentos`, `series_valor_variavel` e `ocorrencias_valor_pendente` e gatilho `trg_valor_pendente_sem_pagamentos` (9.3) | Tipos de conta e valores variáveis (5.55) | Sino 6.12 |
 | **v12** | Supercontas | *Atualização (28/11/2026), Sino 6.14 (versão candidata):* tabelas `f1_*` das supercontas, faturas, compras, séries e descrições de pagamento (9.4) | F1 (5.57) | Sino 6.14 |
 | **v13** | Supercontas À vista e categorias padrão | *Atualização (28/11/2026), Sino 6.14 (versão candidata):* modalidade, permanência, forma de pagamento, `categorias.chave` e `f1_competencias_excluidas` (9.4) | F1 (5.57) | Sino 6.14 |
-| **v14** | Fechamento das faturas | *Atualização (29/12/2026), Sino 6.16 (versão candidata):* tabela `f1_fechamento_padroes` e colunas `data_fechamento` e `fechamento_ajustado` em `f1_faturas` (9.5) | Fechamento das faturas (5.59) | Sino 6.16 |
+| **v14** | Fechamento das faturas | *Atualização (29/12/2026), implementada na Sino 6.16:* tabela `f1_fechamento_padroes` e colunas `data_fechamento` e `fechamento_ajustado` em `f1_faturas` (9.5) | Fechamento das faturas (5.59) | Sino 6.16 |
 | ~~**v10**~~ ~~**v11**~~ ~~**v12**~~ ~~**v14**~~ **v15** | Comprovantes | Ocorrência à qual pertence, nome interno aleatório do arquivo, tipo, tamanho, resumo de integridade e data | M10 | M10 |
 | ~~v10~~ ~~v11~~ ~~v12~~ ~~v14~~ v15 | Remoções pendentes | Nomes de arquivos a apagar depois de exclusões bem-sucedidas | M10 | M10 |
 | posterior | Faturas | Conforme o modelo que vier a ser aprovado (M13, candidata) | M13 | Só se aprovada |
@@ -519,7 +519,7 @@ As estruturas novas entram em **migrações separadas**, uma por entrega, para p
   * A **v12** e a **v13** passam a ser o schema das Supercontas (9.4).
   * Comprovantes e remoções pendentes passam à **v14**, que fica reservada a eles. As referências a "v12 (comprovantes)" da atualização anterior, em 10 (CT155, CT156), 11.2, 13.2 (T6) e 15.1 (E16), passam a valer para a v14.
   * Se a ordem das entregas mudar outra vez, a numeração acompanha, como prevê o primeiro item.
-* *Atualização (29/12/2026, Sino 6.16, versão candidata):* a numeração acompanhou de novo a ordem real.
+* *Atualização (29/12/2026, Sino 6.16):* a numeração acompanhou de novo a ordem real.
   * A **v14** passa a ser o schema do fechamento das faturas (9.5).
   * Comprovantes e remoções pendentes passam à **v15**, que fica reservada a eles. As referências a "v14 (comprovantes)" da atualização anterior, em 5.57, 10 (CT155, CT156), 11.2, 13.2 (T6), 15.1 (E16) e 15.3, passam a valer para a v15.
   * Se a ordem das entregas mudar outra vez, a numeração acompanha, como prevê o primeiro item.
@@ -634,7 +634,7 @@ As estruturas novas entram em **migrações separadas**, uma por entrega, para p
 * falhas simuladas na v12, na v13 e nas categorias padrão, com recuperação integral de SHA-256 idêntico pela cópia de proteção;
 * recusa segura da 6.13.1.
 
-## 9.5 Migração v14 — fechamento das faturas [v7 novo, Sino 6.16, versão candidata]
+## 9.5 Migração v14 — fechamento das faturas [v7 novo, Sino 6.16]
 
 **Estrutura (aditiva, RNF08):** tabela `f1_fechamento_padroes` (histórico dos padrões, por superconta e competência inicial) e colunas `data_fechamento` e `fechamento_ajustado` em `f1_faturas` (só exceções individuais). Nenhuma linha existente muda.
 
@@ -912,7 +912,7 @@ Sem o envio real validado em ambiente restrito (E4), o escopo **não** é declar
   * **Acessibilidade:** leitor de tela, AT-SPI e foco pelo teclado real não testados nas telas novas.
   * **Etapas da implantação:** a validação final, a migração real do banco pessoal, a implantação, a publicação e o encerramento (I4 a I7) dependem de autorização da autora. *Atualização (28/11/2026):* I4, I5 e I6 concluídas. Falta só o encerramento formal (I7).
   * As pendências da 6.13 e da 6.12 acima continuam abertas, salvo as atualizações datadas de 28/11/2026.
-* **Sino 6.16 (29/12/2026, versão candidata, não publicada):** limitações no anexo [sino-6.16.md](sino-6.16.md), seção 9. A publicação depende de autorização da autora.
+* **Sino 6.16 (29/12/2026, publicada):** limitações abertas, **sem correção nesta versão**, no anexo [sino-6.16.md](sino-6.16.md), seção 9. RV01 (calendário) adiado.
 * **M13 (Faturas):** conflito C1–C4 e decisões G1–G7 abertos; inclusão no escopo a aprovar. *Atualização (28/11/2026):* as Supercontas da Sino 6.14 (5.57) fazem o agrupamento de compras com regras próprias (D1–D7 e D01–D10). A M13 continua candidata, e a sua conclusão ou o seu encerramento dependem de decisão da autora.
 * ~~**L1:** limpeza das contas antigas de teste.~~ Resolvida em 06/10/2026 pela reinicialização do banco da instalação principal (backup de recuperação e ref6).
 
@@ -973,7 +973,7 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
   * a **F1** foi implementada como as **Supercontas** (Em crédito e À vista, 5.57), com regras próprias aprovadas pela autora, em vez das decisões de Faturas previstas nesta tabela;
   * viram a **Sino 6.14** (~~versão candidata, não publicada~~ publicada em 28/11/2026), com as migrações **v12** e **v13** (9.4);
   * a E16 passa a usar a **v14** (9.1). A coluna "Migração" da E16 fica como registro histórico (~~v10~~ ~~v12~~ → v14).
-* *Atualização (29/12/2026):* o **fechamento das faturas** (5.59) também fica fora desta tabela: é a **Sino 6.16**, versão candidata, com a migração **v14** (9.5). A E16 passa a usar a **v15** (9.1).
+* *Atualização (29/12/2026):* o **fechamento das faturas** (5.59) também fica fora desta tabela: é a **Sino 6.16** (publicada em 29/12/2026), com a migração **v14** (9.5). A E16 passa a usar a **v15** (9.1).
 
 ## 15.2 Versões
 
@@ -1044,7 +1044,7 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
       * **I6:** publicação no GitHub, com a etiqueta anotada `sino-6.14` no commit de documentação que registra estas etapas. Esse commit difere de `043415d` só em documentação.
       * **Falta:** I7, o encerramento formal, que depende de autorização.
     * **Dados:** banco pessoal na v13.
-  * **Sino 6.16** — **integrada na `main` local em 29/12/2026, não publicada** (sem etiqueta; 5.59; anexo [sino-6.16.md](sino-6.16.md)). Fechamento das faturas da Superconta Em crédito, com a migração **v14** (9.5). Validação em 29/12/2026: suíte com **3.073 testes aprovados** no commit `2d6d84d`, que inclui a melhoria UX01 (antes dela, 3.067 no `851c632`), e ensaio da migração com uma cópia do banco pessoal, sem divergências. Banco pessoal na v14.
+  * **Sino 6.16** — **Publicada no GitHub em 29/12/2026**, etiqueta anotada `sino-6.16` (5.59; anexo [sino-6.16.md](sino-6.16.md)). Fechamento das faturas da Superconta Em crédito, com a migração **v14** (9.5). Validação em 29/12/2026: suíte com **3.073 testes aprovados** no commit `2d6d84d`, que inclui a melhoria UX01 (antes dela, 3.067 no `851c632`), e ensaio da migração com uma cópia do banco pessoal, sem divergências. Banco pessoal na v14.
 * Cada entrega com código publicada recebe a próxima versão **menor**:
   * a primeira entrega com código publicada recebe a Sino 6.1; as seguintes recebem 6.2, 6.3, e assim por diante, **na ordem em que forem publicadas**, mesmo que a ordem da tabela mude;
   * uma correção sem funcionalidade nova recebe uma versão de **correção** (por exemplo, 6.3.1).
@@ -1152,7 +1152,7 @@ Legenda:
 
 | Versão | Data | Descrição |
 |---|---|---|
-| 7.0 (revisão) | 29/12/2026 (Sino 6.16, versão candidata) | **Documentação da Sino 6.16**, versão candidata: fechamento das faturas da Superconta Em crédito. Melhoria UX01 (foco em "Informar valor"). Suíte de 3.073 testes e ensaio da migração com uma cópia do banco pessoal aprovados; integração na `main` local e migração do banco pessoal para a v14 concluídas. **Não publicada.** Novas 5.59 e 9.5 e anexo [sino-6.16.md](sino-6.16.md). Migração v14; os Comprovantes passam à **v15** (9.1, 15.1 e 15.3). |
+| 7.0 (revisão) | 29/12/2026 (Sino 6.16) | **Sino 6.16 publicada** no GitHub em 29/12/2026, com a etiqueta anotada `sino-6.16`: fechamento das faturas da Superconta Em crédito. Melhoria UX01 (foco em "Informar valor"). Suíte de 3.073 testes e ensaio da migração com uma cópia do banco pessoal aprovados; integração na `main` local e migração do banco pessoal para a v14 concluídas. Novas 5.59 e 9.5 e anexo [sino-6.16.md](sino-6.16.md). Migração v14; os Comprovantes passam à **v15** (9.1, 15.1 e 15.3). |
 | 7.0 (revisão) | 10/12/2026 (Sino 6.15) | **Sino 6.15 publicada** no GitHub em 10/12/2026, com a etiqueta anotada `sino-6.15`: exclusão integral da compra parcelada (P01) e alteração da primeira fatura do parcelamento (P02) na Superconta Em crédito; pagamentos com "valor pago excedente" (5.54). Nova seção 5.58 e anexo [sino-6.15.md](sino-6.15.md). Banco sem mudança (v13). |
 | 6.0 | 23/09/2026 – 04/10/2026 | Ver a [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) (preservada sem alterações). |
 | 7.0 (revisão) | 28/11/2026 (publicação da Sino 6.14; I4, I5 e I6) | **Sino 6.14 publicada** no GitHub em 28/11/2026, com a etiqueta anotada `sino-6.14`.<br>• **I4:** 2.825 testes aprovados no commit `043415d`.<br>• **I5:** banco pessoal migrado da v11 para a v13 pela migração assistida (idêntico à I2, 0 divergências) e conferência final aprovada pela autora.<br>• Atualizados 5.57, 9.4, 13.4, 15.1, 15.2 e 15.3, com os registros anteriores preservados.<br>• `docs/paleta_sino.html` com as 32 cores; a página da v6.0 fica preservada em `docs/paleta_sino_v6.0.html`.<br>• Encerramento formal (I7) pendente. Só documentação. |

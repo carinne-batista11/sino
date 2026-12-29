@@ -5,10 +5,10 @@ Política de Privacidade. Regras completas na
 [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) e, para as entregas a partir da
 Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 
-## Sino 6.16 — fechamento das faturas de crédito (versão candidata)
+## Sino 6.16 — fechamento das faturas de crédito (29/12/2026)
 
-**Ainda não publicada.** O banco de dados passa da v13 para a **v14**: só acrescenta estruturas, com backup antes.
-- **Validação técnica (29/12/2026):** 3.073 testes aprovados; ensaio da migração com uma cópia do banco pessoal, sem
+**Publicada no GitHub em 29/12/2026** (etiqueta `sino-6.16`). O banco de dados passa da v13 para a **v14**: só acrescenta estruturas, com backup antes.
+- **Validação final:** 3.073 testes aprovados; ensaio da migração com uma cópia do banco pessoal, sem
   divergências nos registros nem nas 709 consultas comparadas.
 - **Implantação local (29/12/2026):** banco pessoal migrado para a v14, com as mesmas comparações sem divergências; versão
   aprovada pela autora com os seus dados.
