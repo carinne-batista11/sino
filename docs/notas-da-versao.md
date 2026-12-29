@@ -5,6 +5,27 @@ Política de Privacidade. Regras completas na
 [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) e, para as entregas a partir da
 Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 
+## Sino 6.16 — fechamento das faturas de crédito (versão candidata)
+
+**Ainda não publicada.** O banco de dados passa da v13 para a **v14**: só acrescenta estruturas, com backup antes.
+- **Validação técnica (29/12/2026):** 3.067 testes aprovados.
+
+**Funcionalidades e telas** (só na Superconta Em crédito)
+
+- **Fechamento da fatura:** data opcional na Nova superconta e em Editar superconta. Ao alterar ou remover, a pessoa
+  escolhe "Somente esta fatura" ou "Esta fatura e as seguintes"; as faturas anteriores não mudam. Na remoção, os ajustes
+  individuais desfeitos aparecem antes de confirmar e na mensagem depois de salvar.
+- **Detalhes da fatura:** cartão "Fechamento", com a fatura futura, aberta ou fechada.
+- **Compras:** a data da compra sugere a fatura; a escolha continua sendo da pessoa. Novo painel com fechamento,
+  vencimento, valor total e valor detalhado (ou disponível para detalhar).
+
+O fechamento é só uma referência: nenhuma compra, valor ou pagamento muda por causa dele.
+
+- A Sino 6.15 não abre o banco atualizado: para voltar, é preciso restaurar a cópia anterior.
+- A futura migração dos Comprovantes passa à **v15**.
+- **Limitações:** feriados não são considerados; leitor de tela não testado. Lista completa no
+  [anexo da 6.16](sino-6.16.md).
+
 ## Sino 6.15 — exclusão integral e primeira fatura das compras parceladas (10/12/2026)
 
 **Publicada no GitHub em 10/12/2026** (etiqueta `sino-6.15`). Banco de dados sem mudança (continua na v13).

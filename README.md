@@ -97,6 +97,11 @@ A [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md) é o plano em andamento, divid
   - **Banco de dados:** sem mudança (continua na versão 13).
   - **Testes:** 2.939 testes automáticos aprovados.
   - **Documentação:** [anexo da 6.15](docs/sino-6.15.md); seção 5.58 da ERS v7.0.
+- **Sino 6.16** *(versão candidata, ainda não integrada nem publicada; [notas da versão](docs/notas-da-versao.md))*: fechamento das faturas da Superconta Em crédito.
+  - **O que traz:** data de fechamento opcional, com padrão por período e ajuste individual; fatura futura, aberta ou fechada; sugestão da fatura pela data da compra.
+  - **Banco de dados:** passa da versão 13 para a **14** (só acrescenta estruturas, com backup antes). Os Comprovantes passam a usar a futura versão 15.
+  - **Testes:** 3.067 testes automáticos aprovados na validação técnica de 29/12/2026.
+  - **Documentação:** [anexo da 6.16](docs/sino-6.16.md); seção 5.59 da ERS v7.0.
 - **E14–E15 pendentes:** preparação e piloto da disponibilização para outras pessoas.
 - **E16–E18 pendentes:** comprovantes em imagem e backup completo.
 - **Faturas (M13):** proposta ainda candidata, sem aprovação.
