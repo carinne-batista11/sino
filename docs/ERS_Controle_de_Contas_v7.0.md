@@ -394,7 +394,7 @@ referência desta seção, que não o repete.
 Fora das entregas E1–E18, como as 6.10 a 6.15. O detalhamento está no anexo versionado [sino-6.16.md](sino-6.16.md),
 referência desta seção, que não o repete.
 
-**Situação:** versão candidata, em ambiente isolado. **Não integrada, não implantada e não publicada.** Migração **v14** (9.5).
+**Situação:** validada e com a integração local autorizada em 29/12/2026. **Não publicada.** Migração **v14** (9.5).
 
 * **Fechamento opcional**, por data completa, depois do vencimento anterior e antes do vencimento da fatura.
 * **Padrão com histórico:** vale a partir de uma competência; as anteriores não mudam. Uma fatura pode ter ajuste
@@ -638,8 +638,8 @@ As estruturas novas entram em **migrações separadas**, uma por entrega, para p
 
 * **Execução (`migrar_schema_v14`):** no mesmo roteiro da v13 (9.4): recusas antes de gravar, backup `sino_pre_migracao_v14_…` conferido, transação única, comparação de todas as linhas anteriores e COMMIT. Repetir não grava nada.
 * **Volta à versão anterior:** a Sino 6.15 não abre um banco v14 e não o altera. Voltar exige restaurar a cópia v13.
-* **Ensaio:** aprovado em 29/12/2026 com banco fictício criado pela 6.15 (anexo [sino-6.16.md](sino-6.16.md), seção 5).
-* **Banco pessoal da autora:** continua na **v13**. O ensaio com uma cópia dele e a migração assistida dependem de autorização.
+* **Ensaios:** aprovados em 29/12/2026, com banco fictício criado pela 6.15 e com uma cópia isolada do banco pessoal: 17 tabelas idênticas e 709 consultas do aplicativo sem divergências (anexo [sino-6.16.md](sino-6.16.md), seção 5).
+* **Banco pessoal da autora:** migração assistida autorizada em 29/12/2026.
 
 ---
 
@@ -910,7 +910,7 @@ Sem o envio real validado em ambiente restrito (E4), o escopo **não** é declar
   * **Acessibilidade:** leitor de tela, AT-SPI e foco pelo teclado real não testados nas telas novas.
   * **Etapas da implantação:** a validação final, a migração real do banco pessoal, a implantação, a publicação e o encerramento (I4 a I7) dependem de autorização da autora. *Atualização (28/11/2026):* I4, I5 e I6 concluídas. Falta só o encerramento formal (I7).
   * As pendências da 6.13 e da 6.12 acima continuam abertas, salvo as atualizações datadas de 28/11/2026.
-* **Sino 6.16 (29/12/2026, versão candidata, não publicada):** limitações no anexo [sino-6.16.md](sino-6.16.md), seção 9. Dependem de autorização da autora: o ensaio com uma cópia do banco pessoal, a integração, a migração assistida e a publicação.
+* **Sino 6.16 (29/12/2026, versão candidata, não publicada):** limitações no anexo [sino-6.16.md](sino-6.16.md), seção 9. A publicação depende de autorização da autora.
 * **M13 (Faturas):** conflito C1–C4 e decisões G1–G7 abertos; inclusão no escopo a aprovar. *Atualização (28/11/2026):* as Supercontas da Sino 6.14 (5.57) fazem o agrupamento de compras com regras próprias (D1–D7 e D01–D10). A M13 continua candidata, e a sua conclusão ou o seu encerramento dependem de decisão da autora.
 * ~~**L1:** limpeza das contas antigas de teste.~~ Resolvida em 06/10/2026 pela reinicialização do banco da instalação principal (backup de recuperação e ref6).
 
@@ -1042,7 +1042,7 @@ Uma entrega só começa com a autorização da autora. Uma entrega que só regis
       * **I6:** publicação no GitHub, com a etiqueta anotada `sino-6.14` no commit de documentação que registra estas etapas. Esse commit difere de `043415d` só em documentação.
       * **Falta:** I7, o encerramento formal, que depende de autorização.
     * **Dados:** banco pessoal na v13.
-  * **Sino 6.16** — **versão candidata, não integrada, não implantada nem publicada** (sem etiqueta; 5.59; anexo [sino-6.16.md](sino-6.16.md)). Fechamento das faturas da Superconta Em crédito, com a migração **v14** (9.5). Validação técnica em 29/12/2026.
+  * **Sino 6.16** — **integração local autorizada em 29/12/2026, não publicada** (sem etiqueta; 5.59; anexo [sino-6.16.md](sino-6.16.md)). Fechamento das faturas da Superconta Em crédito, com a migração **v14** (9.5). Validação em 29/12/2026: suíte com **3.067 testes aprovados** no commit `851c632` e ensaio da migração com uma cópia do banco pessoal, sem divergências.
 * Cada entrega com código publicada recebe a próxima versão **menor**:
   * a primeira entrega com código publicada recebe a Sino 6.1; as seguintes recebem 6.2, 6.3, e assim por diante, **na ordem em que forem publicadas**, mesmo que a ordem da tabela mude;
   * uma correção sem funcionalidade nova recebe uma versão de **correção** (por exemplo, 6.3.1).
@@ -1150,7 +1150,7 @@ Legenda:
 
 | Versão | Data | Descrição |
 |---|---|---|
-| 7.0 (revisão) | 29/12/2026 (Sino 6.16, versão candidata) | **Documentação da Sino 6.16**, versão candidata: fechamento das faturas da Superconta Em crédito. **Não integrada, não implantada nem publicada.** Novas 5.59 e 9.5 e anexo [sino-6.16.md](sino-6.16.md). Migração v14; os Comprovantes passam à **v15** (9.1, 15.1 e 15.3). |
+| 7.0 (revisão) | 29/12/2026 (Sino 6.16, versão candidata) | **Documentação da Sino 6.16**, versão candidata: fechamento das faturas da Superconta Em crédito. Suíte de 3.067 testes e ensaio da migração com uma cópia do banco pessoal aprovados; integração local autorizada. **Não publicada.** Novas 5.59 e 9.5 e anexo [sino-6.16.md](sino-6.16.md). Migração v14; os Comprovantes passam à **v15** (9.1, 15.1 e 15.3). |
 | 7.0 (revisão) | 10/12/2026 (Sino 6.15) | **Sino 6.15 publicada** no GitHub em 10/12/2026, com a etiqueta anotada `sino-6.15`: exclusão integral da compra parcelada (P01) e alteração da primeira fatura do parcelamento (P02) na Superconta Em crédito; pagamentos com "valor pago excedente" (5.54). Nova seção 5.58 e anexo [sino-6.15.md](sino-6.15.md). Banco sem mudança (v13). |
 | 6.0 | 23/09/2026 – 04/10/2026 | Ver a [ERS v6.0](ERS_Controle_de_Contas_v6.0.md) (preservada sem alterações). |
 | 7.0 (revisão) | 28/11/2026 (publicação da Sino 6.14; I4, I5 e I6) | **Sino 6.14 publicada** no GitHub em 28/11/2026, com a etiqueta anotada `sino-6.14`.<br>• **I4:** 2.825 testes aprovados no commit `043415d`.<br>• **I5:** banco pessoal migrado da v11 para a v13 pela migração assistida (idêntico à I2, 0 divergências) e conferência final aprovada pela autora.<br>• Atualizados 5.57, 9.4, 13.4, 15.1, 15.2 e 15.3, com os registros anteriores preservados.<br>• `docs/paleta_sino.html` com as 32 cores; a página da v6.0 fica preservada em `docs/paleta_sino_v6.0.html`.<br>• Encerramento formal (I7) pendente. Só documentação. |

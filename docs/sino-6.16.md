@@ -2,8 +2,8 @@
 
 Anexo da versão. Referência da seção 5.59 da [ERS v7.0](ERS_Controle_de_Contas_v7.0.md), que não o repete.
 
-- **Situação:** **versão candidata**, desenvolvida em ambiente isolado a partir da `sino-6.15` (`2baad5c`).
-  Não integrada, não implantada e não publicada: cada uma dessas etapas depende de autorização da autora.
+- **Situação:** desenvolvida em ambiente isolado a partir da `sino-6.15` (`2baad5c`), validada e com a integração local
+  autorizada em 29/12/2026. **Não publicada:** a publicação depende de autorização da autora.
 - **Escopo:** Superconta **Em crédito**. Contas comuns e a À vista não têm fechamento.
 - **Banco de dados:** passa da **v13** para a **v14** (seção 5). Os Comprovantes passam à **v15** (seção 6).
 
@@ -15,8 +15,10 @@ Anexo da versão. Referência da seção 5.59 da [ERS v7.0](ERS_Controle_de_Cont
 | 11/12/2026 | conferência CF01–CF15 e correções AC01–AC07 | o padrão passa a ter **histórico** por competência; regra única da data; mensagens por tipo de operação; situação do ciclo |
 | 25/12/2026 | conferência AV01–AV07 (autora) | refinamentos AV01.1, AV02.1 (painel da compra) e AV06 (lista de ajustes na remoção) |
 | 29/12/2026 | avaliação visual e validação técnica | VF01 aprovada; VF02 a VF04 dispensadas de nova conferência manual, por decisão da autora; mensagem posterior à remoção corrigida; suíte completa (seção 8) |
+| 29/12/2026 | ensaio com dados reais | migração ensaiada numa cópia isolada do banco pessoal, sem divergências (seção 5); integração local e migração autorizadas |
 
-Todo o desenvolvimento usou um clone sem remoto, sandbox sem rede e só bancos fictícios.
+Todo o desenvolvimento usou um clone sem remoto, sandbox sem rede e só bancos fictícios. A única exceção foi o ensaio
+da migração, com uma cópia isolada e descartável do banco pessoal.
 
 ## 2. O que muda para quem usa
 
@@ -81,13 +83,26 @@ Aditiva (RNF08):
 `integrity_check`; todas as linhas anteriores comparadas, coluna a coluna, antes do COMMIT; qualquer falha desfaz
 tudo. As supercontas existentes ficam sem fechamento. Repetir não grava nada.
 
-**Volta à 6.15:** a 6.15 **recusa** um banco v14, sem alterá-lo. Voltar exige restaurar a cópia v13 feita antes da
-migração (o que for registrado depois dela não é preservado).
+**Volta à 6.15:** a 6.15 **recusa** um banco v14, sem alterá-lo. Procedimento:
 
-**Ensaio (29/12/2026):** banco fictício criado pelo código da 6.15, com contas comuns, parcelada, recorrente,
+1. fechar o Sino e guardar o banco v14 num diretório novo;
+2. voltar o código para a etiqueta `sino-6.15`;
+3. conferir o SHA-256 da cópia v13 feita antes da migração e restaurá-la como `database/sino.db`;
+4. abrir o Sino. O que foi registrado depois da cópia não é preservado.
+
+**Ensaio com banco fictício (29/12/2026):** banco fictício criado pelo código da 6.15, com contas comuns, parcelada, recorrente,
 supercontas nas duas modalidades e pagamentos parciais. Depois da migração, linhas e faturas idênticas; segunda
-abertura sem gravar; recusa pela 6.15; volta pela cópia e pelo backup automático com os mesmos dados. A migração com
-uma cópia do banco pessoal **não foi ensaiada**: depende de autorização.
+abertura sem gravar; recusa pela 6.15; volta pela cópia e pelo backup automático com os mesmos dados.
+
+**Ensaio com dados reais (29/12/2026):** cópia isolada e descartável do banco pessoal, sem rede e sem acesso ao original.
+
+- As 17 tabelas anteriores ficaram idênticas, linha a linha, com os mesmos identificadores; só apareceram a tabela e as
+  duas colunas novas, sem nenhum fechamento gravado ou calculado.
+- `integrity_check` ok e nenhuma violação de chave estrangeira, antes e depois; esquema igual ao de um banco v14 novo.
+- **709 consultas** do aplicativo (totais, saldos, valores detalhados, situações, faturas, séries e categorias) iguais na
+  6.15 e na 6.16, sem divergências.
+- Repetir a migração não gravou nada. A cópia v13 continuou utilizável pela 6.15, que recusou o banco v14.
+- O banco real não tinha estornos; a preservação deles é coberta pela comparação de todas as linhas e pela suíte.
 
 ## 6. Comprovantes passam à v15
 
@@ -95,7 +110,7 @@ uma cópia do banco pessoal **não foi ensaiada**: depende de autorização.
 - Os Comprovantes e as remoções pendentes (M10) passam à **v15**. As referências a "v14 (comprovantes)" em 9.1, 10
   (CT155, CT156), 11.2, 13.2 (T6) e 15.1 (E16) passam a valer para a v15.
 
-## 7. Implantação (roteiro proposto, não executado)
+## 7. Implantação (roteiro)
 
 1. Fechar o Sino e conferir que não há `-wal`, `-shm` nem `-journal`.
 2. Fazer uma cópia exata do banco em diretório novo de recuperação, com SHA-256, `integrity_check` e
