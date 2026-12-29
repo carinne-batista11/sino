@@ -15,11 +15,15 @@ O Sino é um aplicativo desktop para registrar e acompanhar as contas do dia a d
 
 É um projeto de portfólio, desenvolvido a partir de uma Especificação de Requisitos de Software (ERS) versionada, com as decisões de produto registradas a cada versão e testes automatizados.
 
+**Versão oficial atual:** **Sino 6.16** (29/12/2026, etiqueta `sino-6.16`) · banco de dados **SQLite v14** · **3.073 testes automáticos aprovados** · [notas da versão](docs/notas-da-versao.md)
+
 ## ✨ Funcionalidades
 
-A **v6.0**, descrita na [ERS v6.0](docs/ERS_Controle_de_Contas_v6.0.md), está **concluída para portfólio e demonstração local** (04/10/2026). As mudanças estão resumidas nas [notas da versão](docs/notas-da-versao.md). A **Sino 6.1** (06/10/2026), primeira entrega da [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md), acrescenta versões e registro do aceite dos Termos de Uso e da Política de Privacidade. A **Sino 6.2** (07/10/2026) restringe o serviço de códigos a uma lista de destinatários permitidos (naquela entrega, o serviço ainda não estava publicado). A **Sino 6.3** (E4; versão registrada em 16/10/2026) passa a usar o serviço de códigos publicado em **produção restrita**, com envio real de e-mails só para os endereços autorizados pela autora.
+A **Sino 6.16** é a versão oficial atual. Ela traz o **fechamento das faturas** da Superconta Em crédito e o foco automático no valor em "Informar valor". As versões 6.4 a 6.16 estão resumidas na [situação da ERS v7.0](#-situação-da-ers-v70).
 
-- **Contas únicas, mensais ou anuais**, com ou sem data de término. Os vencimentos respeitam o calendário: uma conta do dia 31 vence em 28/02 e volta para 31/03. *Na Sino 6.12 (publicada em 10/11/2026):* também **contas parceladas** (2 a 36 parcelas) e recorrências de **valor fixo ou variável**.
+*Origem:* a **v6.0**, descrita na [ERS v6.0](docs/ERS_Controle_de_Contas_v6.0.md), está **concluída para portfólio e demonstração local** (04/10/2026). As mudanças estão resumidas nas [notas da versão](docs/notas-da-versao.md). A **Sino 6.1** (06/10/2026), primeira entrega da [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md), acrescenta versões e registro do aceite dos Termos de Uso e da Política de Privacidade. A **Sino 6.2** (07/10/2026) restringe o serviço de códigos a uma lista de destinatários permitidos (naquela entrega, o serviço ainda não estava publicado). A **Sino 6.3** (E4; versão registrada em 16/10/2026) passa a usar o serviço de códigos publicado em **produção restrita**, com envio real de e-mails só para os endereços autorizados pela autora.
+
+- **Contas únicas, mensais ou anuais**, com ou sem data de término. Os vencimentos respeitam o calendário: uma conta do dia 31 vence em 28/02 e volta para 31/03. *Na Sino 6.12 (publicada em 10/11/2026):* também **contas parceladas** (2 a 36 parcelas) e recorrências de **valor fixo ou variável**. *Na Sino 6.16 (publicada em 29/12/2026):* numa conta com valor pendente, "Informar valor" abre a edição com o cursor já no campo Valor.
 - **Edição e exclusão com escopo**: em contas recorrentes, você escolhe entre "Somente este mês" e "Este mês em diante", inclusive para categoria e descrição.
 - **Recorrência flexível**: transforme uma conta avulsa em recorrente, altere a frequência ou encerre a recorrência sem perder o histórico. *Na Sino 6.12 (publicada em 10/11/2026):* só a conta Única muda de tipo; "Alterar frequência" sai (Mensal ↔ Anual bloqueado), e para outra frequência basta encerrar a série e transformar uma ocorrência que ficou avulsa.
 - **Pagamentos** com data efetiva e status de atraso calculado automaticamente. *Na Sino 6.10 (publicada no GitHub em 30/10/2026):* pagamentos **parciais**, com total pago, saldo devedor, histórico e estorno sem apagar nada.
@@ -27,7 +31,7 @@ A **v6.0**, descrita na [ERS v6.0](docs/ERS_Controle_de_Contas_v6.0.md), está *
 - **Detalhes da conta** com emoji e cor da categoria, status ao lado do pagamento e sempre os mesmos campos: valor, vencimento, categoria, parcela ("Parcela 3 de 12"), recorrência e descrição. *Na Sino 6.12 (publicada em 10/11/2026):* "Parcela X de Y" só nas parceladas e "Ocorrência X de Y" nas recorrências.
 - **Gráfico** mensal e anual: total do período, total pago, evolução dos gastos, distribuição por categoria e comparação com o período anterior.
 - **Categorias** com emoji e cor própria: 11 prontas para usar e até 30 por usuário. *Na Sino 6.13 (publicada em 12/11/2026):* 16 prontas para quem se cadastra (quem já tem conta mantém as suas). *Na Sino 6.14 (publicada em 28/11/2026):* mais as categorias padrão protegidas "Cartão de crédito" e "Compras à vista", fora do limite de 30.
-- **Supercontas** *(Sino 6.14, publicada em 28/11/2026)*: **Em crédito**, com uma fatura por mês que agrupa compras únicas, recorrentes e parceladas; e **À vista**, que agrupa despesas já pagas por mês. *Na Sino 6.15 (publicada em 10/12/2026):* exclusão integral da compra parcelada e alteração da primeira fatura do parcelamento. *Na Sino 6.16 (publicada em 29/12/2026):* fechamento das faturas, com a sugestão da fatura pela data da compra.
+- **Supercontas** *(Sino 6.14, publicada em 28/11/2026)*: **Em crédito**, com uma fatura por mês que agrupa compras únicas, recorrentes e parceladas; e **À vista**, que agrupa despesas já pagas por mês. *Na Sino 6.15 (publicada em 10/12/2026):* exclusão integral da compra parcelada e alteração da primeira fatura do parcelamento. *Na Sino 6.16 (publicada em 29/12/2026):* **fechamento das faturas**, com data opcional por período ou por fatura, situação futura, aberta ou fechada e sugestão da fatura pela data da compra.
 - **Ajustes**: nome, e-mail, senha, tema **Claro ou Escuro**, Termos de Uso e Política de Privacidade, sair e **excluir a conta**.
 - **Contas de usuário** com aceite dos Termos, senha mínima de 8 caracteres armazenada com PBKDF2 e confirmação do e-mail por **código** (cadastro, alteração de e-mail e "Esqueci minha senha").
 - **Fechamento seguro**: fechar a janela enquanto um cadastro, uma alteração de e-mail ou uma recuperação de senha é gravado espera o fim da gravação.
@@ -76,7 +80,7 @@ A [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md) é o plano em andamento, divid
   - **Banco de dados:** sem mudança (continua na versão 11).
   - **Testes:** 2.050 testes automáticos, com 52 falhas preexistentes e nenhuma regressão nova; 156 testes novos aprovados; validação visual da autora aprovada. *As 52 foram recuperadas na Sino 6.13.1.*
   - **Ressalvas:** margem de 24 px depois do login, rótulos da Evolução em 320 px, filtros de Ver status sem foco pelo teclado e leitor de tela não testado.
-  - **Documentação:** [anexo da 6.13](docs/sino-6.13.md) e [notas da versão](docs/notas-da-versao.md). Fora das entregas E1–E18 (5.56 da ERS v7.0). As Supercontas (F1) continuam futuras. *Atualização (28/11/2026):* as Supercontas estão na Sino 6.14, versão candidata (abaixo).
+  - **Documentação:** [anexo da 6.13](docs/sino-6.13.md) e [notas da versão](docs/notas-da-versao.md). Fora das entregas E1–E18 (5.56 da ERS v7.0). As Supercontas (F1) continuam futuras. *Atualização (28/11/2026):* as Supercontas estão na Sino 6.14 (abaixo).
 - **Sino 6.13.1** *(publicada no GitHub em 12/11/2026; [notas da versão](docs/notas-da-versao.md))*: versão de correção da 6.13.
   - **O que traz:** testes das 52 ocorrências atualizados, verificação automática de legibilidade restaurada e cor explícita nos cartões de tipo da Nova conta e no campo "Valor por parcela (estimado)", sem mudança visual.
   - **Banco de dados:** sem mudança (continua na versão 11).
@@ -88,7 +92,7 @@ A [ERS v7.0](docs/ERS_Controle_de_Contas_v7.0.md) é o plano em andamento, divid
     - **Superconta À vista**: despesas já pagas (Débito, Pix ou Dinheiro) agrupadas por mês;
     - categorias padrão protegidas "Cartão de crédito" e "Compras à vista", com 32 cores na paleta;
     - Gráfico com o painel único "Gastos por categoria" (rosca e lista de todas as categorias), a "Evolução" em largura total e a dica nas fatias.
-  - **Banco de dados:** passa da versão **11** para a **13** (só acrescenta estruturas, com backup antes de cada migração). A Sino 6.13.1 não abre o banco atualizado sem restaurar a cópia anterior. Os Comprovantes passam a usar a futura versão 14.
+  - **Banco de dados:** passa da versão **11** para a **13** (só acrescenta estruturas, com backup antes de cada migração). A Sino 6.13.1 não abre o banco atualizado sem restaurar a cópia anterior. Os Comprovantes passam a usar a futura versão 14 *(desde a Sino 6.16, a futura versão 15)*.
   - **Testes:** 2.825 testes automáticos aprovados no protótipo encerrado e na validação final da versão (`043415d`); ensaios de migração e recuperação sobre cópias do banco pessoal aprovados; conferência visual da autora com uma cópia migrada aprovada.
   - **Implantação local (28/11/2026):** banco pessoal da autora migrado para a versão 13 pela migração assistida, com 0 divergências na validação dos dados, e conferência final aprovada pela autora.
   - **Documentação:** [anexo da 6.14](docs/sino-6.14.md); histórico do desenvolvimento em [F1 sobre a 6.13.1](docs/f1-supercontas-etapa-isolada.md) e [F1 À Vista](docs/f1-avista.md). Fora das entregas E1–E18 (5.57 da ERS v7.0).
@@ -227,7 +231,7 @@ Com o ambiente virtual `.venv` ativado e as dependências instaladas (veja "Como
 python3 -m unittest discover tests
 ```
 
-A suíte (879 testes na entrega da v6.0; 1070 na Sino 6.3; 1.595 na Sino 6.10; 1.615 na Sino 6.11; 1.894 na Sino 6.12; 2.050 na Sino 6.13, com 52 falhas preexistentes; 2.052 na Sino 6.13.1, sem falhas; 2.825 na Sino 6.14) precisa do `.venv`: o cliente do serviço de códigos usa o `cryptography`, instalado pelo `requirements.txt`. Ela cobre a camada de dados (recorrência e geração de ocorrências, edição e exclusão com escopo, pagamentos, categorias e autenticação), as telas e o cliente do serviço de códigos. Cada teste de dados roda em um banco SQLite temporário e isolado, sem tocar nos dados reais do aplicativo. Nenhum teste acessa a rede externa; alguns usam conexões locais em `127.0.0.1` e os comandos `git`, `tar` e `ss` (Linux).
+A suíte (879 testes na entrega da v6.0; 1070 na Sino 6.3; 1.595 na Sino 6.10; 1.615 na Sino 6.11; 1.894 na Sino 6.12; 2.050 na Sino 6.13, com 52 falhas preexistentes; 2.052 na Sino 6.13.1, sem falhas; 2.825 na Sino 6.14; 2.939 na Sino 6.15; **3.073 na Sino 6.16**, a versão atual, sem falhas) precisa do `.venv`: o cliente do serviço de códigos usa o `cryptography`, instalado pelo `requirements.txt`. Ela cobre a camada de dados (recorrência e geração de ocorrências, edição e exclusão com escopo, pagamentos, categorias e autenticação), as telas e o cliente do serviço de códigos. Cada teste de dados roda em um banco SQLite temporário e isolado, sem tocar nos dados reais do aplicativo. Nenhum teste acessa a rede externa; alguns usam conexões locais em `127.0.0.1` e os comandos `git`, `tar` e `ss` (Linux).
 
 Os testes do serviço de códigos (`servidor/`; 151 testes na v6.0, 260 na Sino 6.3) usam Node.js 24 e rodam localmente, sem conta em serviços externos:
 
@@ -257,6 +261,8 @@ tests/      testes automatizados do aplicativo
 - [Validação da Etapa 8](docs/validacao-etapa8.md): resumo das validações manuais, com ressalvas
 - [Desempenho da v6.0](docs/desempenho-v6.md): ambiente, método e resultados da medição com 1.000 contas
 - [Sino 6.14](docs/sino-6.14.md): Supercontas, categorias padrão, Gráfico, migrações v12 e v13, ensaios e procedimento de migração assistida
+- [Sino 6.15](docs/sino-6.15.md): exclusão integral e primeira fatura das compras parceladas
+- [Sino 6.16](docs/sino-6.16.md): fechamento das faturas, foco ao informar o valor, migração v14, testes e limitações
 - [Paleta das categorias](docs/paleta_sino.html): as 32 cores das categorias da Sino 6.14, na ordem do seletor, com as 16 categorias criadas para usuários novos e as 2 categorias padrão das supercontas (a página da v6.0, com 30 cores e 11 categorias, está em [paleta_sino_v6.0.html](docs/paleta_sino_v6.0.html)). É uma página HTML: depois de clonar o repositório, abra o arquivo no navegador (por exemplo, `xdg-open docs/paleta_sino.html` no Linux); no GitHub, o link mostra só o código-fonte da página.
 
 Versões anteriores da ERS e os protótipos de interface estão em [`docs/`](docs/).
