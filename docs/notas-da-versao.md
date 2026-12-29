@@ -8,9 +8,10 @@ Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 ## Sino 6.16 — fechamento das faturas de crédito (versão candidata)
 
 **Ainda não publicada.** O banco de dados passa da v13 para a **v14**: só acrescenta estruturas, com backup antes.
-- **Validação técnica (29/12/2026):** 3.067 testes aprovados; ensaio da migração com uma cópia do banco pessoal, sem
+- **Validação técnica (29/12/2026):** 3.073 testes aprovados; ensaio da migração com uma cópia do banco pessoal, sem
   divergências nos registros nem nas 709 consultas comparadas.
-- **Implantação local (29/12/2026):** banco pessoal migrado para a v14, com as mesmas comparações sem divergências.
+- **Implantação local (29/12/2026):** banco pessoal migrado para a v14, com as mesmas comparações sem divergências; versão
+  aprovada pela autora com os seus dados.
 
 **Funcionalidades e telas** (só na Superconta Em crédito)
 
@@ -20,6 +21,11 @@ Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 - **Detalhes da fatura:** cartão "Fechamento", com a fatura futura, aberta ou fechada.
 - **Compras:** a data da compra sugere a fatura; a escolha continua sendo da pessoa. Novo painel com fechamento,
   vencimento, valor total e valor detalhado (ou disponível para detalhar).
+
+**Contas comuns**
+
+- **Informar valor:** numa conta com valor pendente, a ação abre Editar conta com o cursor já no campo Valor. A edição pelos
+  outros caminhos não muda.
 
 O fechamento é só uma referência: nenhuma compra, valor ou pagamento muda por causa dele.
 
