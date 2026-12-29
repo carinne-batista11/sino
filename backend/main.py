@@ -4942,7 +4942,7 @@ def main(page: ft.Page):
                     controles_status.append(ft.TextButton(
                         content="Informar valor", icon=ft.Icons.EDIT_OUTLINED, data="informar_valor",
                         style=ft.ButtonStyle(color=cores.acao_primaria),
-                        on_click=lambda e: mostrar_formulario_edicao()))
+                        on_click=lambda e: mostrar_formulario_edicao(focar_valor=True)))
                 linha_status = ft.Row(
                     wrap=True, spacing=10, run_spacing=8,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -5525,7 +5525,10 @@ def main(page: ft.Page):
                 )
                 page.show_dialog(dialogo)
 
-            def mostrar_formulario_edicao():
+            def mostrar_formulario_edicao(focar_valor=False):
+                """Editar conta. UX01 (Sino 6.16): `focar_valor` só vem de "Informar valor" (Detalhes) e
+                vale só para esta abertura: depois de montada a tela, o foco vai para o campo Valor, como
+                no lápis dele. Nada é gravado nem muda nos campos."""
                 # Evita empilhar um DatePicker novo no overlay a cada vez que o
                 # formulário é reaberto (visualização -> Editar -> voltar -> Editar...).
                 page.overlay.clear()
@@ -6476,6 +6479,18 @@ def main(page: ft.Page):
                     rodape=rodape_edicao,
                 )
                 page.update()
+
+                async def focar_valor_ao_abrir():
+                    await asyncio.sleep(0.05)  # a tela nova precisa estar montada (como nos outros focos)
+                    if corpo["tela"] != "editar":
+                        return
+                    try:
+                        await campo_valor_edit.focus()
+                    except Exception:  # noqa: BLE001 -- foco é só conveniência do teclado
+                        pass
+
+                if focar_valor:
+                    page.run_task(focar_valor_ao_abrir)
 
             if abrir_em_edicao:
                 mostrar_formulario_edicao()
