@@ -187,6 +187,10 @@ class TestAjustesNaRemocao(BasePainel):
         self.clicar(pagina, self.por_data(pagina, escopo, raiz=dialogo))
         return bloco, linhas
 
+    def mensagem(self, pagina):
+        """A mensagem mostrada depois de gravar."""
+        return " ".join(self.textos(pagina, self.dialogo(pagina)))
+
     def test_ajuste_da_propria_competencia(self):
         """O caso da conferência: o ajuste individual está na competência em que se remove o fechamento."""
         pagina = self.abrir()
@@ -194,6 +198,8 @@ class TestAjustesNaRemocao(BasePainel):
         supercontas.alterar_fechamento(self.sc, "2026-09", "2026-09-12", "somente")
         bloco, linhas = self.remover(pagina)
         self.assertEqual(linhas, ["Ajustes individuais que serão removidos:", "• Setembro de 2026 — 12/09/2026"])
+        self.assertIn("Também foram removidos os fechamentos individuais de: setembro de 2026 (12/09/2026).",
+                      self.mensagem(pagina))
         for competencia in ("2026-09", "2026-10", "2026-11"):
             self.assertIsNone(supercontas.fechamento_da_competencia(self.sc, competencia)["data"])
 
@@ -206,12 +212,17 @@ class TestAjustesNaRemocao(BasePainel):
         _, linhas = self.remover(pagina)
         self.assertEqual(linhas, ["Ajustes individuais que serão removidos:", "• Setembro de 2026 — 12/09/2026",
                                   "• Outubro de 2026 — 11/10/2026", "• Novembro de 2026 — removido só nessa fatura"])
+        self.assertIn("Também foram removidos os fechamentos individuais de: setembro de 2026 (12/09/2026), "
+                      "outubro de 2026 (11/10/2026) e novembro de 2026 (removido só nessa fatura).",
+                      self.mensagem(pagina))
 
     def test_sem_ajustes_nao_mostra_a_lista(self):
         pagina = self.abrir()
         self.configurar_fechamento()
         bloco, _ = self.remover(pagina)
         self.assertIsNone(bloco)
+        self.assertIn("O fechamento foi removido a partir da fatura de setembro de 2026", self.mensagem(pagina))
+        self.assertNotIn("Também foram removidos", self.mensagem(pagina))
 
     def test_somente_esta_fatura_preservada(self):
         pagina = self.abrir()
@@ -219,6 +230,7 @@ class TestAjustesNaRemocao(BasePainel):
         supercontas.alterar_fechamento(self.sc, "2026-10", "2026-10-12", "somente")
         bloco, _ = self.remover(pagina, "f1_fechamento_somente")
         self.assertIsNotNone(bloco)  # a lista explica a outra opção; "Somente esta fatura" não a aplica
+        self.assertNotIn("Também foram removidos", self.mensagem(pagina))
         self.assertEqual(supercontas.fechamento_da_competencia(self.sc, "2026-09")["origem"], "removido")
         self.assertEqual(supercontas.fechamento_da_competencia(self.sc, "2026-10")["data"], "2026-10-12")
 

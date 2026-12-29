@@ -765,6 +765,15 @@ def _ajustes_depois_de(cursor, superconta_id, competencia):
         "AND fechamento_ajustado = 1 ORDER BY competencia", (superconta_id, competencia)).fetchall()]
 
 
+def _ajustes_da_remocao_em_diante(cursor, superconta_id, competencia):
+    """As exceções que a remoção "desta fatura em diante" desfaz e que a pessoa vê, antes e depois de gravar:
+    o ajuste com data da própria `competencia` e as posteriores (_ajustes_depois_de). Um "removido só nesta
+    fatura" da própria competência não entra: ela já estava sem fechamento."""
+    propria = _fechamento_da_competencia(cursor, superconta_id, competencia)
+    return ([{"competencia": competencia, "data": propria["data"]}] if propria["origem"] == "ajuste" else []
+            ) + _ajustes_depois_de(cursor, superconta_id, competencia)
+
+
 def _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, escopo):
     """Grava o fechamento da fatura de `competencia` (que precisa existir). Retorna o que foi feito:
     {"operacao": "ajuste" | "remocao_individual" | "padrao" | "remocao_padrao", "data", "ajustes"}.
@@ -774,7 +783,8 @@ def _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, esc
         padrão; os ajustes individuais POSTERIORES continuam ("ajustes" = os preservados);
       * "em_diante" + None = sem fechamento desta competência em diante (linha sem dia no histórico, se
         havia padrão antes) e as exceções individuais desta e das posteriores são desfeitas, pois a pessoa
-        pediu a remoção do período inteiro ("ajustes" = os removidos, mostrados antes da confirmação).
+        pediu a remoção do período inteiro ("ajustes" = os removidos, inclusive o da própria competência: a mesma
+        lista mostrada antes da confirmação, _ajustes_da_remocao_em_diante).
     As competências anteriores nunca mudam."""
     if escopo not in ESCOPOS_FECHAMENTO:
         raise ValorInvalidoError("Escolha \"Somente esta fatura\" ou \"Esta fatura e as seguintes\".")
@@ -796,12 +806,13 @@ def _aplicar_fechamento(cursor, superconta_id, competencia, data_fechamento, esc
                    (superconta_id, competencia))
     anterior = _padrao_vigente(cursor, superconta_id, competencia)  # agora, o que valia antes desta
     if data_fechamento is None:
+        removidos = _ajustes_da_remocao_em_diante(cursor, superconta_id, competencia)  # antes de desfazê-los
         if anterior is not None:
             cursor.execute("INSERT INTO f1_fechamento_padroes (superconta_id, desde, dia_fechamento, "
                            "fechamento_mes_anterior) VALUES (?, ?, NULL, NULL)", (superconta_id, competencia))
         cursor.execute("UPDATE f1_faturas SET data_fechamento = NULL, fechamento_ajustado = 0 "
                        "WHERE superconta_id = ? AND competencia >= ?", (superconta_id, competencia))
-        return {"operacao": "remocao_padrao", "data": None, "ajustes": posteriores}
+        return {"operacao": "remocao_padrao", "data": None, "ajustes": removidos}
     if anterior != dia_mes:
         cursor.execute("INSERT INTO f1_fechamento_padroes (superconta_id, desde, dia_fechamento, "
                        "fechamento_mes_anterior) VALUES (?, ?, ?, ?)", (superconta_id, competencia, *dia_mes))
@@ -846,6 +857,13 @@ def ajustes_depois_de(superconta_id, competencia):
     """Só leitura: as exceções individuais de fechamento depois de `competencia` (ver _ajustes_depois_de)."""
     _validar_competencia(competencia)
     return _ler(lambda cursor: _ajustes_depois_de(cursor, superconta_id, competencia))
+
+
+def ajustes_da_remocao_em_diante(superconta_id, competencia):
+    """Só leitura: os ajustes que a remoção desta competência em diante desfaz (ver
+    _ajustes_da_remocao_em_diante); a gravação devolve a mesma lista."""
+    _validar_competencia(competencia)
+    return _ler(lambda cursor: _ajustes_da_remocao_em_diante(cursor, superconta_id, competencia))
 
 
 def competencia_sugerida(superconta_id, data_compra):

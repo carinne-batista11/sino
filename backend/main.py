@@ -12040,10 +12040,8 @@ def main(page: ft.Page):
                              "faturas anteriores não mudam.")
                 consequencias = []
                 # AV06 (25/12/2026): a remoção abrangente desfaz as exceções DESTA competência em diante
-                # (supercontas._aplicar_fechamento); o ajuste com data da própria competência também entra na lista.
-                atual = supercontas.fechamento_da_competencia(superconta_id, competencia)
-                removidos = ([{"competencia": competencia, "data": atual["data"]}]
-                             if atual["origem"] == "ajuste" else []) + seguintes
+                # (supercontas._aplicar_fechamento); a lista é a mesma da mensagem depois de gravar.
+                removidos = supercontas.ajustes_da_remocao_em_diante(superconta_id, competencia)
             else:
                 nova = fechamento_escolhido["valor"].strftime("%d/%m/%Y")
                 titulo = "Como deseja aplicar o novo fechamento?"

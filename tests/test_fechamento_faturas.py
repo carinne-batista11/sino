@@ -345,8 +345,12 @@ class TestRemocao(BaseFechamento):
         """P1: a fatura escolhida tinha ajuste próprio -- a remoção vale nela também."""
         supercontas.alterar_fechamento(self.sc, "2027-02", "2027-02-02", "somente")
         financeiro = self.financeiro()
+        previstos = supercontas.ajustes_da_remocao_em_diante(self.sc, "2027-02")
         resultado = supercontas.alterar_fechamento(self.sc, "2027-02", None, "em_diante")
-        self.assertEqual(resultado, {"operacao": "remocao_padrao", "data": None, "ajustes": []})
+        # 29/12/2026: o ajuste da própria competência também é informado (antes, a lista vinha vazia).
+        self.assertEqual(resultado, {"operacao": "remocao_padrao", "data": None,
+                                     "ajustes": [{"competencia": "2027-02", "data": "2027-02-02"}]})
+        self.assertEqual(previstos, resultado["ajustes"])
         self.assertEqual(list(self.datas(self.sc, "2026-12", "2027-05").values()),
                          ["2026-12-03", "2027-01-03", None, None, None, None])
         self.assertEqual(self.fechamento(self.sc, "2027-02")["origem"], None)
@@ -362,6 +366,36 @@ class TestRemocao(BaseFechamento):
                          [{"competencia": "2027-03", "data": "2027-03-02"}, {"competencia": "2027-04", "data": None}])
         self.assertEqual(self.gravadas(self.sc)[2:], [("2027-02", None, 0), ("2027-03", None, 0), ("2027-04", None, 0)])
         self.assertEqual(list(self.datas(self.sc, "2027-01", "2027-04").values()), ["2027-01-03", None, None, None])
+
+    def test_lista_da_remocao_e_exatamente_o_que_foi_desfeito(self):
+        """29/12/2026: prevista = devolvida = exceções com fechamento_ajustado = 1 que deixaram de existir;
+        as anteriores à competência não entram nem mudam."""
+        supercontas.alterar_fechamento(self.sc, "2027-01", "2027-01-02", "somente")
+        supercontas.alterar_fechamento(self.sc, "2027-02", "2027-02-02", "somente")
+        supercontas.alterar_fechamento(self.sc, "2027-03", None, "somente")
+        supercontas.alterar_fechamento(self.sc, "2027-04", "2027-04-05", "somente")
+        financeiro, antes = self.financeiro(), self.gravadas(self.sc)
+        previstos = supercontas.ajustes_da_remocao_em_diante(self.sc, "2027-02")
+        self.assertEqual(self.gravadas(self.sc), antes)  # a consulta não grava
+        resultado = supercontas.alterar_fechamento(self.sc, "2027-02", None, "em_diante")
+        depois = self.gravadas(self.sc)
+        desfeitos = [{"competencia": a[0], "data": a[1]} for a, d in zip(antes, depois) if a[2] and not d[2]]
+        self.assertEqual(previstos, desfeitos)
+        self.assertEqual(resultado["ajustes"], desfeitos)
+        self.assertEqual([a["competencia"] for a in desfeitos], ["2027-02", "2027-03", "2027-04"])
+        self.assertEqual(self.fechamento(self.sc, "2027-01")["data"], "2027-01-02")
+        self.assertEqual(self.financeiro(), financeiro)
+
+    def test_propria_competencia_ja_sem_fechamento_nao_entra_na_lista(self):
+        supercontas.alterar_fechamento(self.sc, "2027-02", None, "somente")
+        self.assertEqual(supercontas.ajustes_da_remocao_em_diante(self.sc, "2027-02"), [])
+        self.assertEqual(supercontas.alterar_fechamento(self.sc, "2027-02", None, "em_diante")["ajustes"], [])
+
+    def test_novo_padrao_continua_informando_so_os_preservados(self):
+        supercontas.alterar_fechamento(self.sc, "2027-02", "2027-02-02", "somente")
+        supercontas.alterar_fechamento(self.sc, "2027-03", "2027-03-02", "somente")
+        resultado = supercontas.alterar_fechamento(self.sc, "2027-02", "2027-02-04", "em_diante")
+        self.assertEqual(resultado["ajustes"], [{"competencia": "2027-03", "data": "2027-03-02"}])
 
     def test_remocao_somente_nesta_fatura(self):
         resultado = supercontas.alterar_fechamento(self.sc, "2027-02", None, "somente")
