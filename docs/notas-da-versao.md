@@ -10,6 +10,7 @@ Sino 6.1, nas mudanças descritas na [ERS v7.0](ERS_Controle_de_Contas_v7.0.md).
 **Ainda não publicada.** O banco de dados passa da v13 para a **v14**: só acrescenta estruturas, com backup antes.
 - **Validação técnica (29/12/2026):** 3.067 testes aprovados; ensaio da migração com uma cópia do banco pessoal, sem
   divergências nos registros nem nas 709 consultas comparadas.
+- **Implantação local (29/12/2026):** banco pessoal migrado para a v14, com as mesmas comparações sem divergências.
 
 **Funcionalidades e telas** (só na Superconta Em crédito)
 

@@ -2,8 +2,8 @@
 
 Anexo da versão. Referência da seção 5.59 da [ERS v7.0](ERS_Controle_de_Contas_v7.0.md), que não o repete.
 
-- **Situação:** desenvolvida em ambiente isolado a partir da `sino-6.15` (`2baad5c`), validada e com a integração local
-  autorizada em 29/12/2026. **Não publicada:** a publicação depende de autorização da autora.
+- **Situação:** desenvolvida em ambiente isolado a partir da `sino-6.15` (`2baad5c`), validada, integrada na `main` local e
+  com o banco pessoal migrado em 29/12/2026. **Não publicada:** a conferência da autora com os seus dados e a publicação dependem dela.
 - **Escopo:** Superconta **Em crédito**. Contas comuns e a À vista não têm fechamento.
 - **Banco de dados:** passa da **v13** para a **v14** (seção 5). Os Comprovantes passam à **v15** (seção 6).
 
@@ -15,7 +15,8 @@ Anexo da versão. Referência da seção 5.59 da [ERS v7.0](ERS_Controle_de_Cont
 | 11/12/2026 | conferência CF01–CF15 e correções AC01–AC07 | o padrão passa a ter **histórico** por competência; regra única da data; mensagens por tipo de operação; situação do ciclo |
 | 25/12/2026 | conferência AV01–AV07 (autora) | refinamentos AV01.1, AV02.1 (painel da compra) e AV06 (lista de ajustes na remoção) |
 | 29/12/2026 | avaliação visual e validação técnica | VF01 aprovada; VF02 a VF04 dispensadas de nova conferência manual, por decisão da autora; mensagem posterior à remoção corrigida; suíte completa (seção 8) |
-| 29/12/2026 | ensaio com dados reais | migração ensaiada numa cópia isolada do banco pessoal, sem divergências (seção 5); integração local e migração autorizadas |
+| 29/12/2026 | ensaio com dados reais | migração ensaiada numa cópia isolada do banco pessoal, sem divergências (seção 5) |
+| 29/12/2026 | integração local e migração | avanço rápido da `main` e migração assistida do banco pessoal (seção 7.1) |
 
 Todo o desenvolvimento usou um clone sem remoto, sandbox sem rede e só bancos fictícios. A única exceção foi o ensaio
 da migração, com uma cópia isolada e descartável do banco pessoal.
@@ -119,6 +120,17 @@ abertura sem gravar; recusa pela 6.15; volta pela cópia e pelo backup automáti
 4. Integrar o código na `main` por avanço rápido, com a árvore idêntica à validada.
 5. Migrar o banco por chamada explícita e conferir; em caso de falha, restaurar a cópia do passo 2.
 6. Publicar.
+
+### 7.1 Execução (29/12/2026)
+
+1. Banco pessoal sem alteração desde o ensaio e idêntico à cópia de recuperação v13; Sino fechado.
+2. `main` local avançada de `2baad5c` por avanço rápido, sem commit de junção. Código e testes idênticos aos do commit
+   `851c632`, validado pela suíte completa; as diferenças são só de documentação.
+3. Migração por chamada explícita a `migrar_schema_v14`, sem rede: banco na v14, backup automático igual ao estado
+   anterior, `integrity_check` ok, nenhuma violação de chave estrangeira.
+4. As 17 tabelas anteriores idênticas e as 709 consultas repetidas sem divergências; nenhuma data de fechamento criada.
+
+**Falta:** a conferência da autora com os seus dados e a publicação (passo 6).
 
 ## 8. Testes
 
