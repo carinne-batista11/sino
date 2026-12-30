@@ -131,38 +131,78 @@ O Sino continua sendo um projeto de **portfólio e de uso pessoal da autora**, s
 ## 📸 Telas
 
 > [!NOTE]
-> Capturas reais da v6.0, feitas no **modo de demonstração** (janela "Sino — Demonstração", banco próprio) com **dados fictícios** cadastrados pela própria interface. Legendas e origem em [`docs/capturas/`](docs/capturas/README.md).
+> Capturas reais da **Sino 6.16**, com **dados fictícios** e banco próprio. Legendas e origem em [`docs/capturas/`](docs/capturas/README.md).
 
-**Início:** total do mês, avisos de vencimento e atraso e as contas do mês.
+### Início
+
+Total do mês, avisos de vencimento e atraso e as contas do mês.
 
 <p align="center">
-  <img src="docs/capturas/inicio-claro.png" width="820" alt="Tela Início no tema Claro, com total do mês, avisos e lista de contas (dados fictícios, modo de demonstração)">
+  <img src="docs/capturas/v6.16/inicio-claro.png" width="820" alt="Tela Início no tema Claro, com o total do mês, avisos e lista de contas (dados fictícios)">
 </p>
 
-**Detalhes da conta:** valor, vencimento, categoria, parcela, recorrência e descrição; à direita, uma conta paga no tema Escuro.
+### Contas, recorrências e pagamentos
+
+| | |
+|---|---|
+| <img src="docs/capturas/v6.16/nova-conta-parcelada.png" width="400" alt="Nova conta do tipo Parcelada, com 10 parcelas e o valor estimado de cada uma (dados fictícios)"><br>Nova conta **parcelada**, com o valor de cada parcela calculado | <img src="docs/capturas/v6.16/nova-conta-recorrente.png" width="400" alt="Nova conta do tipo Recorrente mensal, com valor fixo ou variável (dados fictícios)"><br>Nova conta **recorrente**, de valor fixo ou variável, com ou sem término |
+| <img src="docs/capturas/v6.16/detalhes-parcelada.png" width="400" alt="Detalhes de uma conta parcelada, na parcela 4 de 10 (dados fictícios)"><br>Detalhes de uma conta parcelada (parcela 4 de 10) | <img src="docs/capturas/v6.16/pagamentos-parciais.png" width="400" alt="Detalhes de uma conta com dois pagamentos parciais e o saldo devedor (dados fictícios)"><br>Pagamentos parciais, com total pago e saldo devedor |
+| <img src="docs/capturas/v6.16/valor-pendente.png" width="400" alt="Detalhes de uma conta de valor variável com valor pendente e a ação Informar valor (dados fictícios)"><br>Conta com **valor pendente** e a ação "Informar valor" | <img src="docs/capturas/v6.16/informar-valor.png" width="400" alt="Editar conta aberta por Informar valor, com o cursor no campo Valor (dados fictícios)"><br>"Informar valor" abre a edição com o cursor no campo Valor |
+
+### Supercontas e faturas
+
+Na Superconta **Em crédito**, cada fatura mostra o fechamento, o vencimento, o saldo devedor e as compras do mês.
 
 <p align="center">
-  <img src="docs/capturas/detalhes-claro.png" width="405" alt="Detalhes de uma conta pendente no tema Claro (dados fictícios, modo de demonstração)">
-  &nbsp;
-  <img src="docs/capturas/detalhes-escuro.png" width="405" alt="Detalhes de uma conta paga no tema Escuro (dados fictícios, modo de demonstração)">
+  <img src="docs/capturas/v6.16/fatura.png" width="820" alt="Fatura de dezembro da Superconta Em crédito, com fechamento, vencimento e saldo devedor (dados fictícios)">
 </p>
 
-**Gráfico:** distribuição do mês por categoria, com legenda em texto.
+| | |
+|---|---|
+| <img src="docs/capturas/v6.16/fatura-compras.png" width="400" alt="Compras da fatura, valor detalhado, valor não detalhado e pagamento registrado (dados fictícios)"><br>Detalhamento da fatura: compras, valor não detalhado e pagamentos | <img src="docs/capturas/v6.16/compra-sugestao.png" width="400" alt="Adicionar compra com a fatura de janeiro sugerida pela data da compra (dados fictícios)"><br>**Sugestão da fatura** pela data da compra e pelo fechamento |
+| <img src="docs/capturas/v6.16/nova-superconta.png" width="400" alt="Nova superconta Em crédito, com as datas de fechamento e vencimento (dados fictícios)"><br>Nova Superconta Em crédito, com fechamento e vencimento | <img src="docs/capturas/v6.16/fechamento-escopo.png" width="400" alt="Diálogo que pergunta se o novo fechamento vale para esta fatura ou também para as seguintes (dados fictícios)"><br>Mudança do **fechamento**: só esta fatura ou também as seguintes |
+
+Na Superconta **À vista**, as despesas já pagas ficam agrupadas por mês.
 
 <p align="center">
-  <img src="docs/capturas/grafico-mensal-categorias-claro.png" width="820" alt="Gráfico mensal com gastos por categoria no tema Claro (dados fictícios, modo de demonstração)">
+  <img src="docs/capturas/v6.16/superconta-a-vista.png" width="820" alt="Superconta À vista com compras pagas por Pix, débito e dinheiro (dados fictícios)">
+</p>
+
+### Gráfico
+
+Gastos por categoria, evolução dos últimos meses e comparação com o mês anterior.
+
+<p align="center">
+  <img src="docs/capturas/v6.16/grafico-mensal.png" width="820" alt="Gráfico mensal com o resumo do mês e os gastos por categoria (dados fictícios)">
+</p>
+
+<p align="center">
+  <img src="docs/capturas/v6.16/grafico-evolucao.png" width="820" alt="Evolução dos gastos nos últimos seis meses e comparação com novembro (dados fictícios)">
 </p>
 
 <details>
-<summary><strong>Mais telas</strong>: Login, Categorias, Ver status, Ajustes, Gráfico anual e Início no tema Escuro</summary>
+<summary><strong>Mais telas</strong>: Login, Cadastro, Categorias, Ver status, Registrar pagamento, Ajustes e Gráfico anual</summary>
 
 <br>
 
 | | |
 |---|---|
-| <img src="docs/capturas/login-claro.png" width="400" alt="Tela de Login com os campos vazios (modo de demonstração)"><br>Login, com a faixa do modo de demonstração | <img src="docs/capturas/categorias-claro.png" width="400" alt="Tela Categorias no tema Claro (dados fictícios, modo de demonstração)"><br>Categorias |
-| <img src="docs/capturas/ver-status-claro.png" width="400" alt="Tela Ver status com o filtro Todas (dados fictícios, modo de demonstração)"><br>Ver status | <img src="docs/capturas/ajustes-claro.png" width="400" alt="Tela Ajustes no tema Claro (dados fictícios, modo de demonstração)"><br>Ajustes |
-| <img src="docs/capturas/grafico-anual-claro.png" width="400" alt="Gráfico anual no tema Claro (dados fictícios, modo de demonstração)"><br>Gráfico anual | <img src="docs/capturas/inicio-escuro.png" width="400" alt="Tela Início no tema Escuro (dados fictícios, modo de demonstração)"><br>Início no tema Escuro |
+| <img src="docs/capturas/v6.16/login.png" width="400" alt="Tela de Login com os campos vazios (dados fictícios)"><br>Login | <img src="docs/capturas/v6.16/cadastro.png" width="400" alt="Tela de cadastro com os campos vazios e o aceite dos Termos (dados fictícios)"><br>Cadastro, com o aceite dos Termos e da Política |
+| <img src="docs/capturas/v6.16/categorias.png" width="400" alt="Tela Categorias, com as categorias padrão protegidas (dados fictícios)"><br>Categorias, com as duas padrão protegidas | <img src="docs/capturas/v6.16/ver-status.png" width="400" alt="Tela Ver status com o filtro Todas (dados fictícios)"><br>Ver status, com filtros |
+| <img src="docs/capturas/v6.16/registrar-pagamento.png" width="400" alt="Diálogo Registrar pagamento parcial (dados fictícios)"><br>Registro de um pagamento parcial | <img src="docs/capturas/v6.16/ajustes.png" width="400" alt="Tela Ajustes (dados fictícios)"><br>Ajustes |
+| <img src="docs/capturas/v6.16/grafico-anual.png" width="400" alt="Gráfico anual com os gastos por categoria (dados fictícios)"><br>Gráfico anual | |
+
+</details>
+
+<details>
+<summary><strong>Tema Escuro</strong>: Início, Fatura e Gráfico</summary>
+
+<br>
+
+| | |
+|---|---|
+| <img src="docs/capturas/v6.16/inicio-escuro.png" width="400" alt="Tela Início no tema Escuro (dados fictícios)"><br>Início | <img src="docs/capturas/v6.16/fatura-escuro.png" width="400" alt="Fatura da Superconta Em crédito no tema Escuro (dados fictícios)"><br>Fatura |
+| <img src="docs/capturas/v6.16/grafico-escuro.png" width="400" alt="Gráfico mensal no tema Escuro (dados fictícios)"><br>Gráfico mensal | |
 
 </details>
 
@@ -171,7 +211,7 @@ O Sino continua sendo um projeto de **portfólio e de uso pessoal da autora**, s
 
 <br>
 
-Protótipos feitos antes da implementação, mantidos como registro da direção visual da versão. As telas implementadas são as capturas acima.
+Protótipos feitos antes da implementação, mantidos como registro da direção visual da versão. As telas atuais são as capturas acima.
 
 <p align="center">
   <img src="docs/prototipos/13_detalhe_conta.png" width="640" alt="Protótipo da v6.0: tela Detalhes da conta">
@@ -179,8 +219,6 @@ Protótipos feitos antes da implementação, mantidos como registro da direção
 
 <p align="center">
   <img src="docs/prototipos/10_grafico_mensal.png" width="300" alt="Protótipo da v6.0: tela Gráfico, visualização mensal">
-  &nbsp;&nbsp;
-  <img src="docs/prototipos/12_ajustes.png" width="520" alt="Protótipo da v6.0: tela Ajustes">
 </p>
 
 </details>
